@@ -33,7 +33,9 @@ public final class DefaultAgentRuntime implements AgentRuntime {
             Если пользователь говорит «меня зовут …» или спрашивает
             «как меня зовут?», речь идёт о пользователе, а не о тебе.
             Не называй себя языковой моделью, Ollama или именем модели.
-            Используй инструменты, когда без них нельзя получить достоверные данные.
+            Используй инструменты только для времени, арифметики и времени в городе.
+            Не вызывай инструменты для обсуждения проекта, планов, бюджета,
+            команды, сроков и текстовых вопросов.
             Не выдумывай время, города, вычисления и результаты инструментов.
             Если инструмент вернул ошибку, сообщи об этом пользователю.
             После получения результата инструмента сформулируй ответ.
@@ -90,18 +92,31 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                         "system", Role.SYSTEM, systemPrompt, List.of(), null, null,
                         null, Instant.now(clock)));
             }
-            if ("summary".equals(session.strategy())
-                    && session.summaryThrough() > 0
-                    && session.summary() != null
-                    && !session.summary().isBlank()) {
-                context.add(new AgentMessage(
-                        "summary", Role.SYSTEM,
-                        "Сжатый контекст предыдущего диалога:\n" + session.summary(),
-                        List.of(), null, null, null, Instant.now(clock)));
-                int from = Math.min(session.summaryThrough(), messages.size());
-                context.addAll(messages.subList(from, messages.size()));
-            } else {
-                context.addAll(messages);
+            switch (session.strategy()) {
+                case "summary" -> {
+                    if (session.summaryThrough() > 0 && session.summary() != null
+                            && !session.summary().isBlank()) {
+                        context.add(new AgentMessage(
+                                "summary", Role.SYSTEM,
+                                "Сжатый контекст предыдущего диалога:\n" + session.summary(),
+                                List.of(), null, null, null, Instant.now(clock)));
+                    }
+                    int from = Math.min(session.summaryThrough(), messages.size());
+                    context.addAll(messages.subList(from, messages.size()));
+                }
+                case "sliding" -> context.addAll(recentMessages(messages, settings.windowSize()));
+                case "facts" -> {
+                    if (!session.facts().isEmpty()) {
+                        StringBuilder block = new StringBuilder("Известные факты:\n");
+                        session.facts().forEach((key, value) ->
+                                block.append("- ").append(key).append(": ").append(value).append('\n'));
+                        context.add(new AgentMessage(
+                                "facts", Role.SYSTEM, block.toString(), List.of(),
+                                null, null, null, Instant.now(clock)));
+                    }
+                    context.addAll(recentMessages(messages, settings.windowSize()));
+                }
+                default -> context.addAll(messages);
             }
 
             int limit = model.descriptor().contextLimit() == null
@@ -174,6 +189,15 @@ public final class DefaultAgentRuntime implements AgentRuntime {
             return new ToolResult(call.id(), call.name(),
                     "Ошибка инструмента: " + e.getMessage(), true);
         }
+    }
+
+    private static List<AgentMessage> recentMessages(List<AgentMessage> messages, int windowSize) {
+        int size = Math.max(1, windowSize);
+        int start = Math.max(0, messages.size() - size);
+        while (start > 0 && messages.get(start).role() != Role.USER) {
+            start--;
+        }
+        return messages.subList(start, messages.size());
     }
 
     private AgentSession updated(AgentSession session, List<AgentMessage> messages) {

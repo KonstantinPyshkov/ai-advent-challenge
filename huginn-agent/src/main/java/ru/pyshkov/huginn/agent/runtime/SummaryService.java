@@ -82,6 +82,9 @@ public final class SummaryService {
                     List.of(), 0.0, 1200, false, List.of(), "summary"
             );
             ChatResult result = model.chat(command);
+            if (result.usage() != null) {
+                events.accept(new AgentEvent.AuxiliaryUsage("summary", result.usage()));
+            }
             if (result.content() == null || result.content().isBlank()) {
                 events.accept(new AgentEvent.SummaryWarning(
                         "Модель вернула пустое summary; использована полная история."));

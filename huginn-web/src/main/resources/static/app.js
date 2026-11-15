@@ -44,6 +44,12 @@ function updateContextInfo() {
   }
   if ((session.strategy || 'full') === 'full') {
     $('context-info').textContent = 'Полная история';
+  } else if (session.strategy === 'sliding') {
+    $('context-info').textContent =
+      `Последние ${state.config?.windowSize || 8} сообщений`;
+  } else if (session.strategy === 'facts') {
+    const count = Object.keys(session.facts || {}).length;
+    $('context-info').textContent = `Facts: ${count}`;
   } else {
     const through = session.summaryThrough || 0;
     const summaryTokens = session.summary
@@ -490,6 +496,14 @@ async function sendMessage() {
             }
             appendTrace('summary',
               `Summary · ${payload.from}–${payload.through} · ${payload.summaryTokens} токенов`);
+          } else if (kind === 'facts_updated') {
+            if (state.current) {
+              state.current.facts = payload.facts || state.current.facts || {};
+              updateContextInfo();
+            }
+            appendTrace('facts', `Facts · ${payload.count || 0}`);
+          } else if (kind === 'facts_warning') {
+            appendTrace('warning', payload.message || 'Facts warning');
           } else if (kind === 'summary_warning') {
             appendTrace('warning', payload.message || 'Summary warning');
           } else if (kind === 'context_warning') {
@@ -618,6 +632,33 @@ $('activity-toggle').addEventListener('click', () => {
 document.addEventListener('click', () => {
   document.querySelectorAll('.session-item.menu-open')
     .forEach(item => item.classList.remove('menu-open'));
+});
+
+$('branch-button').addEventListener('click', async () => {
+  if (!state.current) return;
+  if (!isCompatible(state.current)) return;
+  const title = window.prompt('Имя ветки', 'Ветка');
+  if (title === null) return;
+  try {
+    const fresh = await api(`/api/sessions/${state.current.id}`);
+    if (!fresh.messages?.length) {
+      window.alert('В чате пока нет сообщений для ветки.');
+      return;
+    }
+    const last = fresh.messages[fresh.messages.length - 1];
+    const branch = await api(`/api/sessions/${state.current.id}/branches`, {
+      method: 'POST',
+      body: JSON.stringify({
+        messageId: last.id,
+        title: title.trim() || 'Ветка'
+      })
+    });
+    await loadSessions();
+    await openSession(branch.id);
+    appendTrace('branch', `Создана ветка: ${branch.title}`);
+  } catch (e) {
+    window.alert('Не удалось создать ветку: ' + e.message);
+  }
 });
 
 $('context-strategy').addEventListener('change', async (event) => {

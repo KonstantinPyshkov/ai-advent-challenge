@@ -10,6 +10,9 @@ public sealed interface AgentEvent permits
         AgentEvent.ContextWarning,
         AgentEvent.SummaryUpdated,
         AgentEvent.SummaryWarning,
+        AgentEvent.FactsUpdated,
+        AgentEvent.FactsWarning,
+        AgentEvent.AuxiliaryUsage,
         AgentEvent.TurnFinished,
         AgentEvent.AgentError {
 
@@ -38,6 +41,15 @@ public sealed interface AgentEvent permits
     }
 
     record SummaryWarning(String message) implements AgentEvent {
+    }
+
+    record FactsUpdated(int count, java.util.Map<String, String> facts) implements AgentEvent {
+    }
+
+    record FactsWarning(String message) implements AgentEvent {
+    }
+
+    record AuxiliaryUsage(String purpose, Usage usage) implements AgentEvent {
     }
 
     record TurnFinished(String content) implements AgentEvent {

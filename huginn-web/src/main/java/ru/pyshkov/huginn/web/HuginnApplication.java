@@ -11,6 +11,7 @@ import ru.pyshkov.huginn.agent.model.DeepSeekKeyResolver;
 import ru.pyshkov.huginn.agent.model.DeepSeekModelPort;
 import ru.pyshkov.huginn.agent.model.OllamaModelPort;
 import ru.pyshkov.huginn.agent.runtime.DefaultAgentRuntime;
+import ru.pyshkov.huginn.agent.runtime.FactsService;
 import ru.pyshkov.huginn.agent.runtime.SummaryService;
 import ru.pyshkov.huginn.agent.tool.CalculatorTool;
 import ru.pyshkov.huginn.agent.tool.CityTimeTool;
@@ -58,6 +59,7 @@ public class HuginnApplication {
             @Value("${huginn.ollama-url:http://127.0.0.1:11434}") String ollamaUrl,
             @Value("${huginn.deepseek-url:https://api.deepseek.com}") String deepSeekUrl,
             @Value("${huginn.deepseek-key:}") String deepSeekKey,
+            @Value("${huginn.deepseek-reasoning-effort:low}") String deepSeekReasoning,
             @Value("${huginn.model:qwen3.5:9b-mlx}") String model,
             @Value("${huginn.think:true}") boolean think,
             @Value("${huginn.context-limit:8192}") int contextLimit,
@@ -65,7 +67,7 @@ public class HuginnApplication {
         if ("deepseek".equalsIgnoreCase(provider)) {
             return new DeepSeekModelPort(
                     deepSeekUrl, model, DeepSeekKeyResolver.resolve(deepSeekKey),
-                    Duration.ofSeconds(300));
+                    Duration.ofSeconds(300), deepSeekReasoning);
         }
         return new OllamaModelPort(
                 ollamaUrl, model, Duration.ofSeconds(300), think, contextLimit, numCtx);
@@ -78,15 +80,21 @@ public class HuginnApplication {
             @Value("${huginn.tool-timeout-seconds:10}") long toolTimeout,
             @Value("${huginn.request-timeout-seconds:120}") long requestTimeout,
             @Value("${huginn.temperature:0.2}") double temperature,
-            @Value("${huginn.max-output-tokens:4096}") int maxOutputTokens) {
+            @Value("${huginn.max-output-tokens:4096}") int maxOutputTokens,
+            @Value("${huginn.window-size:8}") int windowSize) {
         return new AgentSettings(maxSteps, maxToolCalls,
                 Duration.ofSeconds(toolTimeout), Duration.ofSeconds(requestTimeout),
-                temperature, maxOutputTokens);
+                temperature, maxOutputTokens, windowSize);
     }
 
     @Bean
     AgentRuntime agentRuntime(ModelPort model, ToolRegistry tools, AgentSettings settings) {
         return new DefaultAgentRuntime(model, tools, settings);
+    }
+
+    @Bean
+    FactsService factsService(ModelPort model) {
+        return new FactsService(model);
     }
 
     @Bean
@@ -100,8 +108,8 @@ public class HuginnApplication {
 
     @Bean
     AgentService agentService(ConversationStore store, AgentRuntime runtime, ModelPort model,
-                              SummaryService summaries) {
-        return new AgentService(store, runtime, model, summaries);
+                              SummaryService summaries, FactsService facts) {
+        return new AgentService(store, runtime, model, summaries, facts);
     }
 
     @Bean(destroyMethod = "shutdown")

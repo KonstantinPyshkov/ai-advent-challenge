@@ -101,7 +101,8 @@ public class SessionController {
         }
         String strategy = request.strategy() == null
                 ? null : request.strategy().strip().toLowerCase();
-        if (strategy != null && !strategy.equals("full") && !strategy.equals("summary")) {
+        if (strategy != null && !strategy.equals("full") && !strategy.equals("summary")
+                && !strategy.equals("sliding") && !strategy.equals("facts")) {
             return ResponseEntity.badRequest().build();
         }
         return store.find(id)
@@ -124,6 +125,44 @@ public class SessionController {
                 .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).build());
     }
 
+    @PostMapping("/sessions/{id}/branches")
+    public ResponseEntity<AgentSession> branch(@PathVariable("id") String id,
+                                               @RequestBody(required = false) BranchRequest request) {
+        return store.find(id).map(source -> {
+            int checkpoint = source.messages().size() - 1;
+            if (request != null && request.messageId() != null && !request.messageId().isBlank()) {
+                checkpoint = -1;
+                for (int i = 0; i < source.messages().size(); i++) {
+                    if (source.messages().get(i).id().equals(request.messageId())) {
+                        checkpoint = i;
+                        break;
+                    }
+                }
+            }
+            if (checkpoint < 0) {
+                return ResponseEntity.badRequest().<AgentSession>build();
+            }
+            java.time.Instant now = java.time.Instant.now();
+            String title = request == null || request.title() == null || request.title().isBlank()
+                    ? "Ветка · " + source.title()
+                    : request.title().strip();
+            java.util.List<ru.pyshkov.huginn.core.AgentMessage> copied = new java.util.ArrayList<>();
+            for (ru.pyshkov.huginn.core.AgentMessage message
+                    : source.messages().subList(0, checkpoint + 1)) {
+                copied.add(new ru.pyshkov.huginn.core.AgentMessage(
+                        UUID.randomUUID().toString(), message.role(), message.content(),
+                        message.toolCalls(), message.toolCallId(), message.toolName(),
+                        message.usage(), message.createdAt()));
+            }
+            AgentSession child = new AgentSession(
+                    UUID.randomUUID().toString(), title, source.mode(), source.modelId(),
+                    source.strategy(), copied, source.facts(), source.summary(),
+                    Math.min(source.summaryThrough(), checkpoint + 1),
+                    source.limits(), now, now);
+            return ResponseEntity.ok(store.create(child));
+        }).orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).build());
+    }
+
     @DeleteMapping("/sessions/{id}")
     public ResponseEntity<Void> delete(@PathVariable("id") String id) {
         store.delete(id);
@@ -134,5 +173,8 @@ public class SessionController {
     }
 
     public record RenameSessionRequest(String title, String strategy) {
+    }
+
+    public record BranchRequest(String messageId, String title) {
     }
 }

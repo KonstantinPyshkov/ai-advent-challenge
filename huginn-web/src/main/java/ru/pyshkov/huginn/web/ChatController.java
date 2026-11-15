@@ -101,6 +101,22 @@ public class ChatController {
                     name = "summary_warning";
                     data.put("message", warning.message());
                 }
+                case AgentEvent.FactsUpdated facts -> {
+                    name = "facts_updated";
+                    data.put("count", facts.count());
+                    data.put("facts", facts.facts());
+                }
+                case AgentEvent.FactsWarning warning -> {
+                    name = "facts_warning";
+                    data.put("message", warning.message());
+                }
+                case AgentEvent.AuxiliaryUsage aux -> {
+                    name = "aux_usage";
+                    data.put("purpose", aux.purpose());
+                    data.put("promptTokens", aux.usage().promptTokens());
+                    data.put("completionTokens", aux.usage().completionTokens());
+                    data.put("totalTokens", aux.usage().totalTokens());
+                }
                 case AgentEvent.UsageUpdated usage -> {
                     name = "usage";
                     data.put("promptTokens", usage.usage().promptTokens());

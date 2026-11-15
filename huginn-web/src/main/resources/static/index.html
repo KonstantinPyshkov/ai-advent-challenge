@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Huginn</title>
-  <link rel="stylesheet" href="/styles.css?v=day24">
+  <link rel="stylesheet" href="/styles.css?v=day26">
 </head>
 <body>
 <div class="app">
@@ -37,7 +37,10 @@
         <div id="chat-title" class="chat-title">Huginn</div>
         <div id="chat-subtitle" class="chat-subtitle">локальный агент</div>
       </div>
-      <div id="model-badge" class="badge">local · qwen3.5:9b-mlx</div>
+      <div class="chat-actions">
+        <button id="branch-button" class="branch-button" type="button" title="Создать ветку от текущего сообщения">Ветка</button>
+        <div id="model-badge" class="badge">local · qwen3.5:9b-mlx</div>
+      </div>
     </header>
 
     <div id="context-warning" class="context-warning hidden"></div>
@@ -78,6 +81,8 @@
       <select id="context-strategy" class="context-select">
         <option value="full">Полная история</option>
         <option value="summary">Summary</option>
+        <option value="sliding">Sliding window</option>
+        <option value="facts">Sticky facts</option>
       </select>
       <div id="context-info" class="inspector-muted">Полная история</div>
     </div>
@@ -123,6 +128,6 @@
     </div>
   </aside>
 </div>
-<script src="/app.js?v=day24"></script>
+<script src="/app.js?v=day26"></script>
 </body>
 </html>

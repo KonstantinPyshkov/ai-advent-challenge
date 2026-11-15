@@ -47,12 +47,20 @@ public final class DeepSeekModelPort implements ModelPort {
     private final String model;
     private final String apiKey;
     private final Duration timeout;
+    private final String reasoningEffort;
 
     public DeepSeekModelPort(String baseUrl, String model, String apiKey, Duration timeout) {
+        this(baseUrl, model, apiKey, timeout, "low");
+    }
+
+    public DeepSeekModelPort(String baseUrl, String model, String apiKey, Duration timeout,
+                             String reasoningEffort) {
         this.baseUrl = baseUrl.replaceAll("/+$", "");
         this.model = model;
         this.apiKey = apiKey;
         this.timeout = timeout;
+        this.reasoningEffort = reasoningEffort == null || reasoningEffort.isBlank()
+                ? "low" : reasoningEffort;
     }
 
     @Override
@@ -184,11 +192,11 @@ public final class DeepSeekModelPort implements ModelPort {
             body.put("max_tokens", command.maxTokens());
         }
         body.putObject("stream_options").put("include_usage", true);
-        if ("summary".equals(command.purpose())) {
+        if ("summary".equals(command.purpose()) || "facts".equals(command.purpose())) {
             body.putObject("thinking").put("type", "disabled");
         } else {
             body.putObject("thinking").put("type", "enabled");
-            body.put("reasoning_effort", "high");
+            body.put("reasoning_effort", reasoningEffort);
         }
 
         ArrayNode messages = body.putArray("messages");

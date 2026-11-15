@@ -48,3 +48,9 @@ drafts/
 application-local.properties
 application-*.local.properties
 config/*.local.properties
+
+# Python virtualenv for UI automation
+.venv/
+
+# Local automation, raw results, venv and screenshots
+/automation/
