@@ -31,3 +31,6 @@ drafts/
 
 # Runtime lock for a day experiment
 .run.lock
+
+# Huginn launcher PID
+.huginn.pid

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Huginn</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">H</div>
+      <div>
+        <div class="brand-name">Huginn</div>
+        <div class="brand-sub">local agent</div>
+      </div>
+    </div>
+
+    <button id="new-session" class="new-session">+ Новый чат</button>
+
+    <div class="section-label">Чаты</div>
+    <div id="session-list" class="session-list">
+      <div class="empty-small">Пока нет чатов</div>
+    </div>
+
+    <div class="sidebar-footer">
+      <span id="health-dot" class="dot"></span>
+      <span id="health-text">проверка…</span>
+    </div>
+  </aside>
+
+  <main class="chat">
+    <header class="chat-header">
+      <div>
+        <div id="chat-title" class="chat-title">Huginn</div>
+        <div id="chat-subtitle" class="chat-subtitle">локальный агент</div>
+      </div>
+      <div id="model-badge" class="badge">local · qwen3.5:9b-mlx</div>
+    </header>
+
+    <section id="messages" class="messages">
+      <div class="welcome">
+        <div class="welcome-mark">H</div>
+        <h1>Huginn</h1>
+        <p>Локальный агент с инструментами и памятью.</p>
+        <p class="muted">Создайте чат слева. Чат и инструменты будут добавлены на следующем шаге.</p>
+      </div>
+    </section>
+
+    <div id="activity" class="activity hidden">
+      <div class="activity-head">
+        <span id="activity-dot" class="activity-dot"></span>
+        <button id="activity-toggle" class="activity-toggle" type="button">▸ Рассуждение</button>
+        <div id="activity-preview" class="activity-preview"></div>
+      </div>
+      <pre id="activity-text" class="activity-text"></pre>
+    </div>
+
+    <footer class="composer">
+      <input id="message-input" type="text" placeholder="Сообщение Huginn…">
+      <button id="send-button">Отправить</button>
+    </footer>
+  </main>
+
+  <aside class="inspector">
+    <div class="inspector-section">
+      <div class="section-label">Модель</div>
+      <div id="inspector-model" class="inspector-value">—</div>
+      <div id="inspector-mode" class="inspector-muted">—</div>
+    </div>
+
+    <div class="inspector-section">
+      <div class="section-label">Статистика</div>
+      <dl class="stats">
+        <div><dt>Ходов</dt><dd id="stat-turns">0</dd></div>
+        <div><dt>Шагов</dt><dd id="stat-steps">0</dd></div>
+        <div><dt>Токены</dt><dd id="stat-tokens">—</dd></div>
+        <div><dt>Ток/с</dt><dd id="stat-tps">—</dd></div>
+        <div><dt>Контекст</dt><dd id="stat-context">—</dd></div>
+        <div><dt>Стоимость</dt><dd id="stat-cost">—</dd></div>
+      </dl>
+    </div>
+
+    <div class="inspector-section">
+      <div class="section-label">Инструменты</div>
+      <div id="tools-list" class="tools-list"></div>
+    </div>
+
+    <div class="inspector-section grow">
+      <div class="section-label">Trace</div>
+      <div class="inspector-muted">Здесь появится лента шагов агента.</div>
+    </div>
+  </aside>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>

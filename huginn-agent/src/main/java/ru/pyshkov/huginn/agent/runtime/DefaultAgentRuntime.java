@@ -1,0 +1,140 @@
+package ru.pyshkov.huginn.agent.runtime;
+
+import ru.pyshkov.huginn.agent.tool.ToolRegistry;
+import ru.pyshkov.huginn.core.AgentEvent;
+import ru.pyshkov.huginn.core.AgentMessage;
+import ru.pyshkov.huginn.core.AgentRuntime;
+import ru.pyshkov.huginn.core.AgentSession;
+import ru.pyshkov.huginn.core.AgentTurnResult;
+import ru.pyshkov.huginn.core.ChatCommand;
+import ru.pyshkov.huginn.core.ChatResult;
+import ru.pyshkov.huginn.core.ModelPort;
+import ru.pyshkov.huginn.core.Role;
+import ru.pyshkov.huginn.core.ToolCall;
+import ru.pyshkov.huginn.core.ToolContext;
+import ru.pyshkov.huginn.core.ToolPort;
+import ru.pyshkov.huginn.core.ToolResult;
+import ru.pyshkov.huginn.core.Usage;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.function.Consumer;
+
+public final class DefaultAgentRuntime implements AgentRuntime {
+
+    private final ModelPort model;
+    private final ToolRegistry tools;
+    private final Clock clock;
+
+    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools) {
+        this(model, tools, Clock.systemDefaultZone());
+    }
+
+    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock) {
+        this.model = model;
+        this.tools = tools;
+        this.clock = clock;
+    }
+
+    @Override
+    public AgentTurnResult run(AgentSession session, String userMessage, Consumer<AgentEvent> events) {
+        events.accept(new AgentEvent.TurnStarted(session.id()));
+        List<AgentMessage> messages = new ArrayList<>(session.messages());
+        messages.add(new AgentMessage(
+                UUID.randomUUID().toString(), Role.USER, userMessage, List.of(), null,
+                Instant.now(clock)));
+
+        int toolCalls = 0;
+        Usage total = new Usage(0, 0, null, 0L);
+
+        for (int step = 0; step < session.limits().maxSteps(); step++) {
+            ChatCommand command = new ChatCommand(
+                    messages, tools.specs(), 0.2, 1024, false, List.of());
+            ChatResult result;
+            try {
+                result = model.chat(command, events);
+            } catch (RuntimeException e) {
+                events.accept(new AgentEvent.AgentError(e.getMessage()));
+                throw e;
+            }
+
+            total = add(total, result.usage());
+            AgentMessage assistant = new AgentMessage(
+                    UUID.randomUUID().toString(), Role.ASSISTANT,
+                    result.content() == null ? "" : result.content(),
+                    result.toolCalls(), null, Instant.now(clock));
+            messages.add(assistant);
+
+            if (result.toolCalls().isEmpty()) {
+                if (assistant.content().isBlank()) {
+                    events.accept(new AgentEvent.AgentError("Модель вернула пустой ответ"));
+                    throw new IllegalStateException("Модель вернула пустой ответ");
+                }
+                events.accept(new AgentEvent.TurnFinished(assistant.content()));
+                AgentSession updated = updated(session, messages);
+                return new AgentTurnResult(updated, assistant.content(), total);
+            }
+
+            for (ToolCall call : result.toolCalls()) {
+                if (++toolCalls > session.limits().maxToolCalls()) {
+                    events.accept(new AgentEvent.AgentError("Превышен лимит вызовов инструментов"));
+                    throw new IllegalStateException("Превышен лимит вызовов инструментов");
+                }
+                events.accept(new AgentEvent.ToolCallRequested(call));
+                ToolResult toolResult = execute(call);
+                events.accept(new AgentEvent.ToolResultReady(toolResult));
+                messages.add(new AgentMessage(
+                        UUID.randomUUID().toString(), Role.TOOL,
+                        toolResult.content(), List.of(), toolResult.toolCallId(),
+                        Instant.now(clock)));
+            }
+        }
+
+        events.accept(new AgentEvent.AgentError("Превышен лимит шагов агента"));
+        throw new IllegalStateException("Превышен лимит шагов агента");
+    }
+
+    private ToolResult execute(ToolCall call) {
+        ToolPort tool = tools.find(call.name()).orElse(null);
+        if (tool == null) {
+            return new ToolResult(call.id(), call.name(),
+                    "Неизвестный инструмент: " + call.name(), true);
+        }
+        try {
+            ToolResult result = tool.execute(call.arguments(), new ToolContext("", clock));
+            return new ToolResult(call.id(), call.name(), result.content(), result.error());
+        } catch (RuntimeException e) {
+            return new ToolResult(call.id(), call.name(),
+                    "Ошибка инструмента: " + e.getMessage(), true);
+        }
+    }
+
+    private AgentSession updated(AgentSession session, List<AgentMessage> messages) {
+        return new AgentSession(
+                session.id(), session.title(), session.mode(), session.modelId(),
+                session.strategy(), messages, session.facts(), session.summary(),
+                session.limits(), session.createdAt(), Instant.now(clock));
+    }
+
+    private static Usage add(Usage a, Usage b) {
+        if (b == null) {
+            return a;
+        }
+        return new Usage(
+                nullableSum(a.promptTokens(), b.promptTokens()),
+                nullableSum(a.completionTokens(), b.completionTokens()),
+                nullableSum(a.cachedTokens(), b.cachedTokens()),
+                (a.durationMs() == null ? 0 : a.durationMs())
+                        + (b.durationMs() == null ? 0 : b.durationMs()));
+    }
+
+    private static Integer nullableSum(Integer a, Integer b) {
+        if (a == null || b == null) {
+            return null;
+        }
+        return a + b;
+    }
+}

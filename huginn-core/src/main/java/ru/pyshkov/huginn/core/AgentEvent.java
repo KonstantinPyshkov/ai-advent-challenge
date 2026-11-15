@@ -1,0 +1,36 @@
+package ru.pyshkov.huginn.core;
+
+public sealed interface AgentEvent permits
+        AgentEvent.TurnStarted,
+        AgentEvent.ModelDelta,
+        AgentEvent.ReasoningDelta,
+        AgentEvent.ToolCallRequested,
+        AgentEvent.ToolResultReady,
+        AgentEvent.UsageUpdated,
+        AgentEvent.TurnFinished,
+        AgentEvent.AgentError {
+
+    record TurnStarted(String sessionId) implements AgentEvent {
+    }
+
+    record ModelDelta(String text) implements AgentEvent {
+    }
+
+    record ReasoningDelta(String text) implements AgentEvent {
+    }
+
+    record ToolCallRequested(ToolCall call) implements AgentEvent {
+    }
+
+    record ToolResultReady(ToolResult result) implements AgentEvent {
+    }
+
+    record UsageUpdated(Usage usage) implements AgentEvent {
+    }
+
+    record TurnFinished(String content) implements AgentEvent {
+    }
+
+    record AgentError(String message) implements AgentEvent {
+    }
+}

@@ -1,0 +1,229 @@
+:root {
+  --bg: #0f1115;
+  --panel: #151922;
+  --panel-2: #1b202b;
+  --line: #252c3a;
+  --text: #e8ebf2;
+  --muted: #8c95a8;
+  --accent: #7aa2ff;
+  --accent-2: #8ef0c0;
+  --danger: #ff7a90;
+  --radius: 12px;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+}
+
+button, input { font: inherit; }
+
+.app {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr) 300px;
+  height: 100vh;
+}
+
+.sidebar, .inspector {
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  padding: 18px 14px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.inspector { border-right: 0; border-left: 1px solid var(--line); }
+
+.brand { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+.brand-mark, .welcome-mark {
+  width: 34px; height: 34px; border-radius: 10px;
+  display: grid; place-items: center;
+  background: linear-gradient(135deg, #7aa2ff, #8ef0c0);
+  color: #0b0e13; font-weight: 800;
+}
+.brand-name { font-weight: 700; letter-spacing: .2px; }
+.brand-sub { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .12em; }
+
+.new-session {
+  width: 100%; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--panel-2);
+  color: var(--text); cursor: pointer; text-align: left;
+}
+.new-session:hover { border-color: var(--accent); }
+
+.section-label {
+  color: var(--muted); font-size: 11px; text-transform: uppercase;
+  letter-spacing: .12em; margin: 20px 0 8px;
+}
+
+.session-list { overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.session-item {
+  padding: 9px 10px; border-radius: 9px; cursor: pointer;
+  border: 1px solid transparent; color: var(--text);
+}
+.session-item:hover { background: var(--panel-2); }
+.session-item.active { background: var(--panel-2); border-color: var(--line); }
+.session-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.session-meta { color: var(--muted); font-size: 11px; margin-top: 3px; }
+.empty-small { color: var(--muted); font-size: 12px; padding: 8px 0; }
+
+.sidebar-footer { margin-top: auto; color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 7px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.dot.ok { background: var(--accent-2); }
+.dot.bad { background: var(--danger); }
+
+.chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.chat-header {
+  padding: 16px 22px; border-bottom: 1px solid var(--line);
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+}
+.chat-title { font-weight: 650; }
+.chat-subtitle { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.badge {
+  border: 1px solid var(--line); background: var(--panel);
+  color: var(--muted); padding: 6px 10px; border-radius: 999px;
+  font-size: 12px; white-space: nowrap;
+}
+
+.messages { flex: 1; overflow: auto; padding: 28px; }
+.welcome { max-width: 520px; margin: 12vh auto 0; text-align: center; }
+.welcome .welcome-mark { margin: 0 auto 14px; width: 48px; height: 48px; border-radius: 14px; font-size: 20px; }
+.welcome h1 { font-size: 30px; margin: 0 0 6px; letter-spacing: -.02em; }
+.welcome p { color: var(--muted); margin: 6px 0; }
+.muted { color: var(--muted); }
+
+.composer {
+  border-top: 1px solid var(--line); padding: 14px 18px;
+  display: flex; gap: 8px; background: var(--panel);
+}
+.composer input {
+  flex: 1; min-width: 0; padding: 11px 12px;
+  border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--text); outline: none;
+}
+.composer input:focus { border-color: var(--accent); }
+.composer button {
+  padding: 11px 14px; border-radius: 10px; border: 0;
+  background: var(--accent); color: #0b0e13; font-weight: 650; cursor: pointer;
+}
+.composer button:disabled, .composer input:disabled { opacity: .45; cursor: not-allowed; }
+
+.inspector-section { padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.inspector-section + .inspector-section { padding-top: 16px; }
+.inspector-section.grow { flex: 1; }
+.inspector-value { font-weight: 600; }
+.inspector-muted { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin: 0; }
+.stats div { min-width: 0; }
+.stats dt { color: var(--muted); font-size: 11px; }
+.stats dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 980px) {
+  .app { grid-template-columns: 220px minmax(0, 1fr); }
+  .inspector { display: none; }
+}
+
+@media (max-width: 700px) {
+  .app { grid-template-columns: 1fr; }
+  .sidebar { display: none; }
+}
+
+.message {
+  max-width: 780px;
+  margin: 0 auto 18px;
+  line-height: 1.55;
+}
+.user-message {
+  margin-left: auto;
+  margin-right: 0;
+  max-width: 70%;
+  background: #1d2637;
+  border: 1px solid #2b3a55;
+  padding: 10px 13px;
+  border-radius: 12px;
+  white-space: pre-wrap;
+}
+.assistant-message {
+  color: var(--text);
+  white-space: pre-wrap;
+}
+.assistant-message.live { padding-bottom: 6px; }
+.message-error { color: var(--danger); }
+.tool-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.tool-card {
+  border: 1px solid var(--line); background: var(--panel);
+  border-radius: 10px; padding: 10px 12px; max-width: 620px;
+}
+.tool-card.tool-error { border-color: #5b2a35; }
+.tool-head { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+.tool-name { color: var(--accent); font-family: ui-monospace, monospace; font-size: 12px; }
+.tool-status { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+.tool-card.tool-error .tool-status { color: var(--danger); }
+.tool-args, .tool-result {
+  color: var(--muted); font-family: ui-monospace, monospace;
+  font-size: 12px; margin-top: 6px; white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tool-result { color: var(--text); }
+
+.tools-list { display: flex; flex-direction: column; gap: 9px; }
+.tool-row { display: flex; gap: 8px; align-items: flex-start; }
+.tool-row-main { min-width: 0; flex: 1; }
+.tool-row-name {
+  color: var(--accent); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+.tool-row-desc { color: var(--muted); font-size: 11px; margin-top: 2px; line-height: 1.35; }
+.tool-row-count {
+  color: var(--muted); font-variant-numeric: tabular-nums; font-size: 11px;
+  border: 1px solid var(--line); border-radius: 999px; padding: 0 6px;
+}
+
+.activity {
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  padding: 7px 18px 5px;
+  max-height: 132px;
+  flex: 0 0 auto;
+}
+.activity.hidden { display: none; }
+.activity-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.activity-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--muted); flex: 0 0 auto;
+}
+.activity-dot.active { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+.activity-dot.done { background: var(--accent-2); }
+.activity-dot.error { background: var(--danger); }
+@keyframes pulse { 50% { opacity: .35; } }
+.activity-toggle {
+  border: 0; background: transparent; color: var(--muted);
+  padding: 2px 0; cursor: pointer; font-size: 12px; flex: 0 0 auto;
+}
+.activity-preview {
+  color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px; white-space: nowrap; overflow: hidden; min-width: 0; flex: 1;
+}
+.activity.open .activity-preview { display: none; }
+.activity-text {
+  display: none; white-space: pre-wrap; color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px; line-height: 1.45; max-height: 96px; overflow-y: auto;
+  background: #11151c; border-radius: 8px; padding: 8px 10px; margin: 6px 0 0;
+}
+.activity-text.open { display: block; }
+
+/* Reasoning was previously rendered with a left rule; keep it clean. */
+.reasoning,
+.reasoning-text {
+  border-left: 0 !important;
+  padding-left: 0;
+}
