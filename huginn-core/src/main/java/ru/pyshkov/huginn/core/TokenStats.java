@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 
 public record TokenStats(
         int requestTokens,
+        int lastCallTokens,
         int responseTokens,
         int historyTokens,
         int contextTokens,

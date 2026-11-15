@@ -180,9 +180,16 @@ public final class DeepSeekModelPort implements ModelPort {
         body.put("model", model);
         body.put("stream", true);
         body.put("temperature", command.temperature());
+        if ("summary".equals(command.purpose())) {
+            body.put("max_tokens", command.maxTokens());
+        }
         body.putObject("stream_options").put("include_usage", true);
-        body.putObject("thinking").put("type", "enabled");
-        body.put("reasoning_effort", "high");
+        if ("summary".equals(command.purpose())) {
+            body.putObject("thinking").put("type", "disabled");
+        } else {
+            body.putObject("thinking").put("type", "enabled");
+            body.put("reasoning_effort", "high");
+        }
 
         ArrayNode messages = body.putArray("messages");
         for (AgentMessage message : command.messages()) {

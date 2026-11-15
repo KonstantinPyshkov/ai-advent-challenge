@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Huginn</title>
-  <link rel="stylesheet" href="/styles.css?v=day16">
+  <link rel="stylesheet" href="/styles.css?v=day24">
 </head>
 <body>
 <div class="app">
@@ -74,11 +74,20 @@
     </div>
 
     <div class="inspector-section">
+      <div class="section-label">Контекст</div>
+      <select id="context-strategy" class="context-select">
+        <option value="full">Полная история</option>
+        <option value="summary">Summary</option>
+      </select>
+      <div id="context-info" class="inspector-muted">Полная история</div>
+    </div>
+
+    <div class="inspector-section">
       <div class="section-label">Токены</div>
       <dl class="stats">
-        <div><dt>Запрос</dt><dd id="stat-request">—</dd></div>
-        <div><dt>Ответ</dt><dd id="stat-response">—</dd></div>
-        <div><dt>История</dt><dd id="stat-history">—</dd></div>
+        <div><dt>Последний вызов</dt><dd id="stat-request">—</dd></div>
+        <div><dt>Токены ответа</dt><dd id="stat-response">—</dd></div>
+        <div><dt>Всего за чат</dt><dd id="stat-history">—</dd></div>
         <div><dt>Контекст</dt><dd id="stat-context">—</dd></div>
       </dl>
       <div class="context-bar"><div id="context-fill" class="context-fill"></div></div>
@@ -114,6 +123,6 @@
     </div>
   </aside>
 </div>
-<script src="/app.js?v=day16"></script>
+<script src="/app.js?v=day24"></script>
 </body>
 </html>

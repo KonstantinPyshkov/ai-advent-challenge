@@ -90,6 +90,17 @@ public class ChatController {
                     data.put("estimatedTokens", warning.estimatedTokens());
                     data.put("limit", warning.limit());
                 }
+                case AgentEvent.SummaryUpdated summary -> {
+                    name = "summary_updated";
+                    data.put("from", summary.from());
+                    data.put("through", summary.through());
+                    data.put("summaryTokens", summary.summaryTokens());
+                    data.put("summary", summary.summary());
+                }
+                case AgentEvent.SummaryWarning warning -> {
+                    name = "summary_warning";
+                    data.put("message", warning.message());
+                }
                 case AgentEvent.UsageUpdated usage -> {
                     name = "usage";
                     data.put("promptTokens", usage.usage().promptTokens());

@@ -58,7 +58,7 @@ public final class SqliteStoreSelfTest {
                 "m4", Role.ASSISTANT, "Сейчас 15:00", List.of(), null, null, null, now);
         return new AgentSession(
                 "s1", "test", Mode.LOCAL, "qwen3.5:9b-mlx", "full",
-                List.of(user, assistant, tool, finalMessage), Map.of(), null,
+                List.of(user, assistant, tool, finalMessage), Map.of(), null, 0,
                 AgentLimits.defaults(), now, now);
     }
 

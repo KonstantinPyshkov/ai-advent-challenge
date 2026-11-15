@@ -58,7 +58,8 @@ public final class SqliteConversationStore implements ConversationStore {
             return Optional.of(new AgentSession(
                     session.id(), session.title(), session.mode(), session.modelId(),
                     session.strategy(), readMessages(c, sessionId), session.facts(),
-                    session.summary(), session.limits(), session.createdAt(), session.updatedAt()));
+                    session.summary(), session.summaryThrough(), session.limits(),
+                    session.createdAt(), session.updatedAt()));
         } catch (SQLException e) {
             throw new IllegalStateException("Не удалось прочитать сессию " + sessionId, e);
         }
@@ -128,8 +129,8 @@ public final class SqliteConversationStore implements ConversationStore {
         try (PreparedStatement ps = c.prepareStatement("""
                 INSERT INTO sessions
                     (id, title, mode, model_id, strategy, limits_json, facts_json, summary,
-                     created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     summary_through, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     title = excluded.title,
                     mode = excluded.mode,
@@ -138,6 +139,7 @@ public final class SqliteConversationStore implements ConversationStore {
                     limits_json = excluded.limits_json,
                     facts_json = excluded.facts_json,
                     summary = excluded.summary,
+                    summary_through = excluded.summary_through,
                     updated_at = excluded.updated_at
                 """)) {
             ps.setString(1, session.id());
@@ -148,8 +150,9 @@ public final class SqliteConversationStore implements ConversationStore {
             ps.setString(6, JSON.writeValueAsString(session.limits()));
             ps.setString(7, JSON.writeValueAsString(session.facts()));
             ps.setString(8, session.summary());
-            ps.setString(9, session.createdAt().toString());
-            ps.setString(10, session.updatedAt().toString());
+            ps.setInt(9, session.summaryThrough());
+            ps.setString(10, session.createdAt().toString());
+            ps.setString(11, session.updatedAt().toString());
             ps.executeUpdate();
         } catch (Exception e) {
             throw new SQLException("Не удалось сохранить сессию", e);
@@ -201,7 +204,7 @@ public final class SqliteConversationStore implements ConversationStore {
     private AgentSession readSession(Connection c, String id) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement("""
                 SELECT id, title, mode, model_id, strategy, limits_json, facts_json, summary,
-                       created_at, updated_at
+                       summary_through, created_at, updated_at
                 FROM sessions WHERE id = ?
                 """)) {
             ps.setString(1, id);
@@ -218,6 +221,7 @@ public final class SqliteConversationStore implements ConversationStore {
                         List.of(),
                         readFacts(rs.getString("facts_json")),
                         rs.getString("summary"),
+                        rs.getInt("summary_through"),
                         readLimits(rs.getString("limits_json")),
                         Instant.parse(rs.getString("created_at")),
                         Instant.parse(rs.getString("updated_at"))
@@ -304,6 +308,7 @@ public final class SqliteConversationStore implements ConversationStore {
                         limits_json TEXT NOT NULL,
                         facts_json TEXT NOT NULL,
                         summary TEXT,
+                        summary_through INTEGER NOT NULL DEFAULT 0,
                         created_at TEXT NOT NULL,
                         updated_at TEXT NOT NULL
                     )
@@ -335,6 +340,11 @@ public final class SqliteConversationStore implements ConversationStore {
                     """);
             try {
                 st.execute("ALTER TABLE messages ADD COLUMN usage_json TEXT");
+            } catch (SQLException ignored) {
+                // The column already exists on new databases.
+            }
+            try {
+                st.execute("ALTER TABLE sessions ADD COLUMN summary_through INTEGER NOT NULL DEFAULT 0");
             } catch (SQLException ignored) {
                 // The column already exists on new databases.
             }

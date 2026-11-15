@@ -28,7 +28,7 @@ public final class TokenStatsSelfTest {
                         new AgentMessage("a", Role.ASSISTANT, "a", List.of(), null, null,
                                 new Usage(100, 20, null, 10L), now)
                 ),
-                Map.of(), null, AgentLimits.defaults(), now, now
+                Map.of(), null, 0, AgentLimits.defaults(), now, now
         );
         ModelDescriptor priced = new ModelDescriptor(
                 "fake", "test", "fake", Mode.API,

@@ -5,6 +5,7 @@ import ru.pyshkov.huginn.core.AgentRuntime;
 import ru.pyshkov.huginn.core.AgentSession;
 import ru.pyshkov.huginn.core.AgentTurnResult;
 import ru.pyshkov.huginn.core.ConversationStore;
+import ru.pyshkov.huginn.agent.runtime.SummaryService;
 import ru.pyshkov.huginn.core.ModelPort;
 
 import java.util.function.Consumer;
@@ -14,11 +15,14 @@ public final class AgentService {
     private final ConversationStore store;
     private final AgentRuntime runtime;
     private final ModelPort model;
+    private final SummaryService summaries;
 
-    public AgentService(ConversationStore store, AgentRuntime runtime, ModelPort model) {
+    public AgentService(ConversationStore store, AgentRuntime runtime, ModelPort model,
+                        SummaryService summaries) {
         this.store = store;
         this.runtime = runtime;
         this.model = model;
+        this.summaries = summaries;
     }
 
     public AgentTurnResult send(String sessionId, String content, Consumer<AgentEvent> events) {
@@ -35,11 +39,12 @@ public final class AgentService {
             session = new AgentSession(
                     session.id(), titleFrom(content), session.mode(), session.modelId(),
                     session.strategy(), session.messages(), session.facts(), session.summary(),
-                    session.limits(), session.createdAt(), session.updatedAt());
+                    session.summaryThrough(), session.limits(), session.createdAt(), session.updatedAt());
         }
         AgentTurnResult result = runtime.run(session, content, events);
-        store.save(result.session());
-        return result;
+        AgentSession updated = summaries.update(result.session(), events);
+        store.save(updated);
+        return new AgentTurnResult(updated, result.content(), result.usage());
     }
 
     private static String titleFrom(String content) {

@@ -157,7 +157,7 @@ public final class OllamaModelPort implements ModelPort {
         ObjectNode body = JSON.createObjectNode();
         body.put("model", model);
         body.put("stream", true);
-        body.put("think", think);
+        body.put("think", think && !"summary".equals(command.purpose()));
 
         ArrayNode messages = body.putArray("messages");
         for (AgentMessage message : command.messages()) {

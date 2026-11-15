@@ -13,6 +13,7 @@ public record AgentSession(
         List<AgentMessage> messages,
         Map<String, String> facts,
         String summary,
+        int summaryThrough,
         AgentLimits limits,
         Instant createdAt,
         Instant updatedAt

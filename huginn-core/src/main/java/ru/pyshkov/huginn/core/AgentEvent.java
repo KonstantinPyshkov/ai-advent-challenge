@@ -8,6 +8,8 @@ public sealed interface AgentEvent permits
         AgentEvent.ToolResultReady,
         AgentEvent.UsageUpdated,
         AgentEvent.ContextWarning,
+        AgentEvent.SummaryUpdated,
+        AgentEvent.SummaryWarning,
         AgentEvent.TurnFinished,
         AgentEvent.AgentError {
 
@@ -30,6 +32,12 @@ public sealed interface AgentEvent permits
     }
 
     record ContextWarning(int estimatedTokens, int limit) implements AgentEvent {
+    }
+
+    record SummaryUpdated(int from, int through, int summaryTokens, String summary) implements AgentEvent {
+    }
+
+    record SummaryWarning(String message) implements AgentEvent {
     }
 
     record TurnFinished(String content) implements AgentEvent {

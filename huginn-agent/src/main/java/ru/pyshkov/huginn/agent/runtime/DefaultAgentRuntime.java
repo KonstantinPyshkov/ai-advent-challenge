@@ -30,6 +30,8 @@ public final class DefaultAgentRuntime implements AgentRuntime {
             Ты Huginn — локальный веб-агент с инструментами.
             Твоё имя — Huginn. Если пользователь спрашивает, как тебя зовут,
             отвечай: «Меня зовут Huginn».
+            Если пользователь говорит «меня зовут …» или спрашивает
+            «как меня зовут?», речь идёт о пользователе, а не о тебе.
             Не называй себя языковой моделью, Ollama или именем модели.
             Используй инструменты, когда без них нельзя получить достоверные данные.
             Не выдумывай время, города, вычисления и результаты инструментов.
@@ -88,7 +90,19 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                         "system", Role.SYSTEM, systemPrompt, List.of(), null, null,
                         null, Instant.now(clock)));
             }
-            context.addAll(messages);
+            if ("summary".equals(session.strategy())
+                    && session.summaryThrough() > 0
+                    && session.summary() != null
+                    && !session.summary().isBlank()) {
+                context.add(new AgentMessage(
+                        "summary", Role.SYSTEM,
+                        "Сжатый контекст предыдущего диалога:\n" + session.summary(),
+                        List.of(), null, null, null, Instant.now(clock)));
+                int from = Math.min(session.summaryThrough(), messages.size());
+                context.addAll(messages.subList(from, messages.size()));
+            } else {
+                context.addAll(messages);
+            }
 
             int limit = model.descriptor().contextLimit() == null
                     ? 0 : model.descriptor().contextLimit();
@@ -98,7 +112,7 @@ public final class DefaultAgentRuntime implements AgentRuntime {
             }
 
             ChatCommand command = new ChatCommand(
-                    context, tools.specs(), settings.temperature(), settings.maxOutputTokens(), false, List.of());
+                    context, tools.specs(), settings.temperature(), settings.maxOutputTokens(), false, List.of(), "chat");
             ChatResult result;
             try {
                 result = model.chat(command, events);
@@ -166,7 +180,7 @@ public final class DefaultAgentRuntime implements AgentRuntime {
         return new AgentSession(
                 session.id(), session.title(), session.mode(), session.modelId(),
                 session.strategy(), messages, session.facts(), session.summary(),
-                session.limits(), session.createdAt(), Instant.now(clock));
+                session.summaryThrough(), session.limits(), session.createdAt(), Instant.now(clock));
     }
 
     private static Usage add(Usage a, Usage b) {

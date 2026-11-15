@@ -29,7 +29,7 @@ public final class AgentRuntimeSelfTest {
                 new FakeModel(), new ToolRegistry(List.of(new CalculatorTool())));
         AgentSession session = new AgentSession(
                 "s", "test", Mode.LOCAL, "fake", "full",
-                List.of(), java.util.Map.of(), null, AgentLimits.defaults(),
+                List.of(), java.util.Map.of(), null, 0, AgentLimits.defaults(),
                 Instant.now(), Instant.now());
         List<AgentEvent> events = new ArrayList<>();
         var result = runtime.run(session, "Сколько 2+2?", events::add);

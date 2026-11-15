@@ -27,7 +27,7 @@ public final class ContextOverflowSelfTest {
                 model, new ToolRegistry(List.of()));
         AgentSession session = new AgentSession(
                 "s", "test", Mode.LOCAL, "fake", "full",
-                List.of(), Map.of(), null, AgentLimits.defaults(),
+                List.of(), Map.of(), null, 0, AgentLimits.defaults(),
                 Instant.now(), Instant.now());
         List<AgentEvent> events = new ArrayList<>();
         runtime.run(session, "x".repeat(500), events::add);

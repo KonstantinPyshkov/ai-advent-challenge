@@ -159,8 +159,10 @@ if ! curl -fsS --max-time 2 http://127.0.0.1:8080/api/health >/dev/null 2>&1; th
 fi
 
 echo "Huginn: http://localhost:8080"
-if command -v open >/dev/null 2>&1; then
-  open http://localhost:8080
+if [ -d "/Applications/Google Chrome.app" ] && command -v open >/dev/null 2>&1; then
+  open -na "Google Chrome" --args --app="http://localhost:8080" --start-maximized
+elif command -v open >/dev/null 2>&1; then
+  open "http://localhost:8080"
 fi
 
 wait "$APP_PID"

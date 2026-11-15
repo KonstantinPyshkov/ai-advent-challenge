@@ -8,11 +8,13 @@ public record ChatCommand(
         double temperature,
         int maxTokens,
         boolean stream,
-        List<String> stop
+        List<String> stop,
+        String purpose
 ) {
     public ChatCommand {
         messages = List.copyOf(messages);
         tools = tools == null ? List.of() : List.copyOf(tools);
         stop = stop == null ? List.of() : List.copyOf(stop);
+        purpose = purpose == null ? "chat" : purpose;
     }
 }

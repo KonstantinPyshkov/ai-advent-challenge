@@ -28,7 +28,10 @@ button, input { font: inherit; }
 .app {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr) 300px;
+  width: 100vw;
   height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
 }
 
 .sidebar, .inspector {
@@ -137,8 +140,9 @@ button, input { font: inherit; }
 }
 
 .message {
-  max-width: 780px;
-  margin: 0 auto 18px;
+  width: 100%;
+  max-width: none;
+  margin: 0 0 18px;
   line-height: 1.55;
 }
 .user-message {
@@ -417,3 +421,48 @@ button, input { font: inherit; }
 }
 .context-warning.hidden { display: none; }
 .trace-warning .trace-text { color: #f0d49a; }
+
+.context-select {
+  width: 100%;
+  margin-top: 6px;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.trace-summary .trace-text { color: var(--accent-2); }
+
+/* Keep the inspector and trace inside the panel, never outside the grid. */
+.inspector {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.inspector-section.grow {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.trace-list {
+  width: 100%;
+  max-width: 100%;
+  min-height: 0;
+  max-height: min(260px, 32vh);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.trace-row {
+  align-items: flex-start;
+  min-width: 0;
+  width: 100%;
+}
+.trace-time { white-space: nowrap; }
+.trace-text {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}

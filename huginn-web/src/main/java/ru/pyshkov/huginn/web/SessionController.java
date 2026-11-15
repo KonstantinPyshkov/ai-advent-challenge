@@ -73,6 +73,7 @@ public class SessionController {
                 List.of(),
                 Map.of(),
                 null,
+                0,
                 new AgentLimits(
                         settings.maxSteps(),
                         settings.maxToolCalls(),
@@ -95,20 +96,28 @@ public class SessionController {
     @PatchMapping("/sessions/{id}")
     public ResponseEntity<AgentSession> rename(@PathVariable("id") String id,
                                                @RequestBody RenameSessionRequest request) {
-        if (request == null || request.title() == null || request.title().isBlank()) {
+        if (request == null) {
             return ResponseEntity.badRequest().build();
         }
-        String title = request.title().strip();
-        if (title.length() > 80) {
+        String strategy = request.strategy() == null
+                ? null : request.strategy().strip().toLowerCase();
+        if (strategy != null && !strategy.equals("full") && !strategy.equals("summary")) {
             return ResponseEntity.badRequest().build();
         }
         return store.find(id)
                 .map(session -> {
+                    String title = request.title() == null || request.title().isBlank()
+                            ? session.title() : request.title().strip();
+                    if (title.length() > 80) {
+                        return ResponseEntity.badRequest().body(session);
+                    }
                     java.time.Instant now = java.time.Instant.now();
                     AgentSession updated = new AgentSession(
                             session.id(), title, session.mode(), session.modelId(),
-                            session.strategy(), session.messages(), session.facts(),
-                            session.summary(), session.limits(), session.createdAt(), now);
+                            strategy == null ? session.strategy() : strategy,
+                            session.messages(), session.facts(),
+                            session.summary(), session.summaryThrough(),
+                            session.limits(), session.createdAt(), now);
                     store.save(updated);
                     return ResponseEntity.ok(updated);
                 })
@@ -124,6 +133,6 @@ public class SessionController {
     public record CreateSessionRequest(String title, Mode mode, String modelId) {
     }
 
-    public record RenameSessionRequest(String title) {
+    public record RenameSessionRequest(String title, String strategy) {
     }
 }

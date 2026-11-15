@@ -11,6 +11,7 @@ import ru.pyshkov.huginn.agent.model.DeepSeekKeyResolver;
 import ru.pyshkov.huginn.agent.model.DeepSeekModelPort;
 import ru.pyshkov.huginn.agent.model.OllamaModelPort;
 import ru.pyshkov.huginn.agent.runtime.DefaultAgentRuntime;
+import ru.pyshkov.huginn.agent.runtime.SummaryService;
 import ru.pyshkov.huginn.agent.tool.CalculatorTool;
 import ru.pyshkov.huginn.agent.tool.CityTimeTool;
 import ru.pyshkov.huginn.agent.tool.CurrentTimeTool;
@@ -89,8 +90,18 @@ public class HuginnApplication {
     }
 
     @Bean
-    AgentService agentService(ConversationStore store, AgentRuntime runtime, ModelPort model) {
-        return new AgentService(store, runtime, model);
+    SummaryService summaryService(
+            ModelPort model,
+            @Value("${huginn.summary-keep-recent:6}") int keepRecent,
+            @Value("${huginn.summary-every:10}") int summarizeEvery,
+            @Value("${huginn.summary-after-user-messages:15}") int afterUserMessages) {
+        return new SummaryService(model, keepRecent, summarizeEvery, afterUserMessages);
+    }
+
+    @Bean
+    AgentService agentService(ConversationStore store, AgentRuntime runtime, ModelPort model,
+                              SummaryService summaries) {
+        return new AgentService(store, runtime, model, summaries);
     }
 
     @Bean(destroyMethod = "shutdown")

@@ -7,7 +7,7 @@ const state = {
   trace: [],
   stats: {
     turns: 0, steps: 0, tps: null,
-    requestTokens: 0, responseTokens: 0, historyTokens: 0,
+    requestTokens: 0, lastCallTokens: 0, responseTokens: 0, historyTokens: 0,
     contextTokens: 0, contextLimit: 0, contextPercent: 0,
     requestCostRub: null, chatCostRub: null
   }
@@ -33,6 +33,23 @@ async function loadConfig() {
     $('brand-sub').textContent = `${state.config.mode.toLowerCase()} agent`;
   } catch (e) {
     state.config = { mode: 'LOCAL', model: 'qwen3.5:9b-mlx', contextLimit: 8192 };
+  }
+}
+
+function updateContextInfo() {
+  const session = state.current;
+  if (!session) {
+    $('context-info').textContent = '—';
+    return;
+  }
+  if ((session.strategy || 'full') === 'full') {
+    $('context-info').textContent = 'Полная история';
+  } else {
+    const through = session.summaryThrough || 0;
+    const summaryTokens = session.summary
+      ? Math.ceil(session.summary.length / 3) : 0;
+    $('context-info').textContent =
+      `Сжато: ${through} · Summary: ${summaryTokens} токенов`;
   }
 }
 
@@ -72,6 +89,7 @@ async function loadStats(id) {
   try {
     const stats = await api(`/api/sessions/${id}/stats`);
     state.stats.requestTokens = stats.requestTokens || 0;
+    state.stats.lastCallTokens = stats.lastCallTokens || 0;
     state.stats.responseTokens = stats.responseTokens || 0;
     state.stats.historyTokens = stats.historyTokens || 0;
     state.stats.contextTokens = stats.contextTokens || 0;
@@ -168,7 +186,7 @@ async function openSession(id) {
   state.current = await api(`/api/sessions/${id}`);
   state.stats = {
     turns: 0, steps: 0, tps: null,
-    requestTokens: 0, responseTokens: 0, historyTokens: 0,
+    requestTokens: 0, lastCallTokens: 0, responseTokens: 0, historyTokens: 0,
     contextTokens: 0, contextLimit: 0, contextPercent: 0,
     requestCostRub: null, chatCostRub: null
   };
@@ -182,6 +200,8 @@ async function openSession(id) {
   $('chat-subtitle').textContent = `${state.current.mode.toLowerCase()} · ${state.current.modelId}`;
   $('inspector-model').textContent = state.current.modelId;
   $('inspector-mode').textContent = state.current.mode.toLowerCase();
+  $('context-strategy').value = state.current.strategy || 'full';
+  updateContextInfo();
   const compatible = isCompatible(state.current);
   $('message-input').disabled = !compatible;
   $('send-button').disabled = !compatible;
@@ -217,8 +237,6 @@ function renderMessages() {
       + 'Создайте новый чат, чтобы продолжить.';
     box.appendChild(warning);
   }
-  const calls = new Map();
-  messages.forEach(message => (message.toolCalls || []).forEach(call => calls.set(call.id, call)));
   messages.forEach(message => {
     if (message.role === 'USER') {
       box.appendChild(userBubble(message.content, message.createdAt));
@@ -226,14 +244,6 @@ function renderMessages() {
       if (message.content && message.content.trim()) {
         box.appendChild(assistantBubble(message.content, message.createdAt));
       }
-    } else if (message.role === 'TOOL') {
-      const call = calls.get(message.toolCallId);
-      box.appendChild(toolCard(
-        message.toolName || call?.name || 'tool',
-        call?.arguments,
-        message.content,
-        false
-      ));
     }
   });
   scrollBottom();
@@ -303,8 +313,7 @@ function createLiveAssistant() {
   el.className = 'message assistant-message live';
   el.innerHTML = `
     <div class="assistant-text message-bubble"></div>
-    <div class="message-time"></div>
-    <div class="tool-list"></div>`;
+    <div class="message-time"></div>`;
   $('messages').appendChild(el);
   return {
     el,
@@ -441,7 +450,6 @@ async function sendMessage() {
   let reasoning = '';
   let finalText = '';
   let errorText = '';
-  let toolCards = new Map();
 
   try {
     const response = await fetch(`/api/sessions/${state.current.id}/messages`, {
@@ -469,20 +477,21 @@ async function sendMessage() {
             reasoning += payload.text || '';
             appendActivity(payload.text || '');
           } else if (kind === 'tool_call') {
-            const card = toolCard(payload.name, payload.arguments, '…', false);
-            live.el.querySelector('.tool-list').appendChild(card);
-            toolCards.set(payload.id, card);
             appendTrace('tool', `${payload.name} ${JSON.stringify(payload.arguments || {})}`);
           } else if (kind === 'tool_result') {
-            const card = toolCards.get(payload.id);
-            if (card) {
-              card.classList.toggle('tool-error', !!payload.error);
-              card.querySelector('.tool-status').textContent = payload.error ? 'error' : 'ok';
-              card.querySelector('.tool-result').textContent = payload.content || '';
-            }
             const result = String(payload.content || '').replace(/\s+/g, ' ').trim();
             appendTrace(payload.error ? 'error' : 'tool-result',
               `${payload.name || 'tool'} → ${result.length > 100 ? result.slice(0, 100) + '…' : result}`);
+          } else if (kind === 'summary_updated') {
+            if (state.current) {
+              state.current.summaryThrough = payload.through;
+              state.current.summary = payload.summary || state.current.summary;
+              updateContextInfo();
+            }
+            appendTrace('summary',
+              `Summary · ${payload.from}–${payload.through} · ${payload.summaryTokens} токенов`);
+          } else if (kind === 'summary_warning') {
+            appendTrace('warning', payload.message || 'Summary warning');
           } else if (kind === 'context_warning') {
             const warning = $('context-warning');
             warning.textContent =
@@ -494,6 +503,7 @@ async function sendMessage() {
           } else if (kind === 'usage') {
             state.stats.steps += 1;
             state.stats.requestTokens += payload.totalTokens || 0;
+            state.stats.lastCallTokens = payload.totalTokens || 0;
             state.stats.responseTokens = payload.completionTokens || 0;
             state.stats.contextTokens = payload.promptTokens || 0;
             state.stats.tps = payload.tokensPerSecond;
@@ -567,11 +577,13 @@ function formatRub(value) {
 }
 
 function updateStats() {
-  $('stat-request').textContent = formatNumber(state.stats.requestTokens);
+  $('stat-request').textContent = formatNumber(state.stats.lastCallTokens);
   $('stat-response').textContent = formatNumber(state.stats.responseTokens);
   $('stat-history').textContent = formatNumber(state.stats.historyTokens);
   $('stat-context').textContent = state.stats.contextLimit
-    ? `${state.stats.contextPercent || 0}%` : '—';
+    ? `${state.stats.contextPercent || 0}%`
+    : (state.stats.contextTokens
+        ? `${formatNumber(state.stats.contextTokens)} токенов` : '—');
   $('stat-request-cost').textContent = formatRub(state.stats.requestCostRub);
   $('stat-chat-cost').textContent = formatRub(state.stats.chatCostRub);
   $('stat-turns').textContent = String(state.stats.turns);
@@ -579,8 +591,10 @@ function updateStats() {
   $('stat-tps').textContent = state.stats.tps
     ? `${Math.round(state.stats.tps)}` : '—';
   const pct = Math.max(0, Math.min(100, state.stats.contextPercent || 0));
-  $('context-fill').style.width = `${pct}%`;
+  $('context-fill').style.width = state.stats.contextLimit ? `${pct}%` : '0%';
   $('context-fill').classList.toggle('danger', pct >= 90);
+  $('context-fill').parentElement.style.visibility =
+    state.stats.contextLimit ? 'visible' : 'hidden';
 }
 
 function scrollBottom() {
@@ -604,6 +618,23 @@ $('activity-toggle').addEventListener('click', () => {
 document.addEventListener('click', () => {
   document.querySelectorAll('.session-item.menu-open')
     .forEach(item => item.classList.remove('menu-open'));
+});
+
+$('context-strategy').addEventListener('change', async (event) => {
+  if (!state.current) return;
+  const strategy = event.target.value;
+  try {
+    const updated = await api(`/api/sessions/${state.current.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ strategy })
+    });
+    state.current.strategy = updated.strategy;
+    updateContextInfo();
+    appendTrace('turn', `Стратегия контекста: ${updated.strategy}`);
+  } catch (e) {
+    window.alert('Не удалось изменить стратегию: ' + e.message);
+    event.target.value = state.current.strategy || 'full';
+  }
 });
 
 $('new-session').addEventListener('click', () => createSession().catch(console.error));

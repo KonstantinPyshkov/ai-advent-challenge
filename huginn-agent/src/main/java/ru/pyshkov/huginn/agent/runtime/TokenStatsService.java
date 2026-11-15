@@ -29,6 +29,7 @@ public final class TokenStatsService {
         int request = 0;
         int response = 0;
         int context = 0;
+        int lastCall = 0;
         BigDecimal requestCost = BigDecimal.ZERO;
         BigDecimal chatCost = BigDecimal.ZERO;
         boolean requestPriced = false;
@@ -49,6 +50,7 @@ public final class TokenStatsService {
             }
             response = completion;
             context = prompt;
+            lastCall = total;
 
             BigDecimal cost = cost(usage, descriptor.pricing(), usdRub);
             if (cost != null) {
@@ -65,6 +67,7 @@ public final class TokenStatsService {
         double percent = limit <= 0 ? 0 : Math.min(100.0, 100.0 * context / limit);
         return new TokenStats(
                 request,
+                lastCall,
                 response,
                 history,
                 context,
