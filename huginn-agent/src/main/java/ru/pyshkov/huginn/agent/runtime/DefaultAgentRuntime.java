@@ -25,18 +25,36 @@ import java.util.function.Consumer;
 
 public final class DefaultAgentRuntime implements AgentRuntime {
 
+    private static final String DEFAULT_SYSTEM_PROMPT = """
+            Ты Huginn — локальный веб-агент с инструментами.
+            Твоё имя — Huginn. Если пользователь спрашивает, как тебя зовут,
+            отвечай: «Меня зовут Huginn».
+            Не называй себя языковой моделью, Ollama или именем модели.
+            Используй инструменты, когда без них нельзя получить достоверные данные.
+            Не выдумывай время, города, вычисления и результаты инструментов.
+            Если инструмент вернул ошибку, сообщи об этом пользователю.
+            После получения результата инструмента сформулируй ответ.
+            """;
+
     private final ModelPort model;
     private final ToolRegistry tools;
     private final Clock clock;
+    private final String systemPrompt;
 
     public DefaultAgentRuntime(ModelPort model, ToolRegistry tools) {
-        this(model, tools, Clock.systemDefaultZone());
+        this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT);
     }
 
     public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock) {
+        this(model, tools, clock, DEFAULT_SYSTEM_PROMPT);
+    }
+
+    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
+                               String systemPrompt) {
         this.model = model;
         this.tools = tools;
         this.clock = clock;
+        this.systemPrompt = systemPrompt == null ? "" : systemPrompt.strip();
     }
 
     @Override
@@ -45,14 +63,21 @@ public final class DefaultAgentRuntime implements AgentRuntime {
         List<AgentMessage> messages = new ArrayList<>(session.messages());
         messages.add(new AgentMessage(
                 UUID.randomUUID().toString(), Role.USER, userMessage, List.of(), null,
-                Instant.now(clock)));
+                null, Instant.now(clock)));
 
         int toolCalls = 0;
         Usage total = new Usage(0, 0, null, 0L);
 
         for (int step = 0; step < session.limits().maxSteps(); step++) {
+            List<AgentMessage> context = new ArrayList<>();
+            if (!systemPrompt.isBlank()) {
+                context.add(new AgentMessage(
+                        "system", Role.SYSTEM, systemPrompt, List.of(), null, null,
+                        Instant.now(clock)));
+            }
+            context.addAll(messages);
             ChatCommand command = new ChatCommand(
-                    messages, tools.specs(), 0.2, 1024, false, List.of());
+                    context, tools.specs(), 0.2, 1024, false, List.of());
             ChatResult result;
             try {
                 result = model.chat(command, events);
@@ -65,7 +90,7 @@ public final class DefaultAgentRuntime implements AgentRuntime {
             AgentMessage assistant = new AgentMessage(
                     UUID.randomUUID().toString(), Role.ASSISTANT,
                     result.content() == null ? "" : result.content(),
-                    result.toolCalls(), null, Instant.now(clock));
+                    result.toolCalls(), null, null, Instant.now(clock));
             messages.add(assistant);
 
             if (result.toolCalls().isEmpty()) {
@@ -84,12 +109,12 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                     throw new IllegalStateException("Превышен лимит вызовов инструментов");
                 }
                 events.accept(new AgentEvent.ToolCallRequested(call));
-                ToolResult toolResult = execute(call);
+                ToolResult toolResult = execute(call, session.id());
                 events.accept(new AgentEvent.ToolResultReady(toolResult));
                 messages.add(new AgentMessage(
                         UUID.randomUUID().toString(), Role.TOOL,
                         toolResult.content(), List.of(), toolResult.toolCallId(),
-                        Instant.now(clock)));
+                        toolResult.toolName(), Instant.now(clock)));
             }
         }
 
@@ -97,14 +122,14 @@ public final class DefaultAgentRuntime implements AgentRuntime {
         throw new IllegalStateException("Превышен лимит шагов агента");
     }
 
-    private ToolResult execute(ToolCall call) {
+    private ToolResult execute(ToolCall call, String sessionId) {
         ToolPort tool = tools.find(call.name()).orElse(null);
         if (tool == null) {
             return new ToolResult(call.id(), call.name(),
                     "Неизвестный инструмент: " + call.name(), true);
         }
         try {
-            ToolResult result = tool.execute(call.arguments(), new ToolContext("", clock));
+            ToolResult result = tool.execute(call.arguments(), new ToolContext(sessionId, clock));
             return new ToolResult(call.id(), call.name(), result.content(), result.error());
         } catch (RuntimeException e) {
             return new ToolResult(call.id(), call.name(),

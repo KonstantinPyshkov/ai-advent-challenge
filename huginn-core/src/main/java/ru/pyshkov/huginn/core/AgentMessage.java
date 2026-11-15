@@ -9,6 +9,7 @@ public record AgentMessage(
         String content,
         List<ToolCall> toolCalls,
         String toolCallId,
+        String toolName,
         Instant createdAt
 ) {
     public AgentMessage {

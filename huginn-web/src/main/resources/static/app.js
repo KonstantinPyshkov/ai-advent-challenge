@@ -97,7 +97,6 @@ async function createSession() {
   const session = await api('/api/sessions', {
     method: 'POST',
     body: JSON.stringify({
-      title: 'Новый чат',
       mode: state.config?.mode || 'LOCAL',
       modelId: state.config?.model || 'qwen3.5:9b-mlx'
     })
@@ -138,6 +137,8 @@ function renderMessages() {
     return;
   }
   box.innerHTML = '';
+  const calls = new Map();
+  messages.forEach(message => (message.toolCalls || []).forEach(call => calls.set(call.id, call)));
   messages.forEach(message => {
     if (message.role === 'USER') {
       box.appendChild(userBubble(message.content));
@@ -146,7 +147,13 @@ function renderMessages() {
         box.appendChild(assistantBubble(message.content));
       }
     } else if (message.role === 'TOOL') {
-      box.appendChild(toolCard('tool', null, message.content, false));
+      const call = calls.get(message.toolCallId);
+      box.appendChild(toolCard(
+        message.toolName || call?.name || 'tool',
+        call?.arguments,
+        message.content,
+        false
+      ));
     }
   });
   scrollBottom();
@@ -218,12 +225,10 @@ function toolCard(name, args, content, error) {
   const el = document.createElement('div');
   el.className = `tool-card ${error ? 'tool-error' : ''}`;
   el.innerHTML = `
-    <div class="tool-head">
-      <span class="tool-name">${escapeHtml(name || 'tool')}</span>
-      <span class="tool-status">${error ? 'error' : 'ok'}</span>
-    </div>
-    <div class="tool-args">${escapeHtml(args ? JSON.stringify(args) : '')}</div>
-    <div class="tool-result">${escapeHtml(content || '')}</div>`;
+    <span class="tool-name">${escapeHtml(name || 'tool')}</span>
+    <span class="tool-args">${escapeHtml(args ? JSON.stringify(args) : '{}')}</span>
+    <span class="tool-result">${escapeHtml(content || '…')}</span>
+    <span class="tool-status">${error ? 'error' : 'ok'}</span>`;
   return el;
 }
 

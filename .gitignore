@@ -34,3 +34,17 @@ drafts/
 
 # Huginn launcher PID
 .huginn.pid
+
+# Huginn local database
+/data/
+*.db
+
+# Additional local secret formats
+.env.*
+*.secret
+*.pem
+*.p12
+*.jks
+application-local.properties
+application-*.local.properties
+config/*.local.properties

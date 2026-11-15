@@ -227,3 +227,52 @@ button, input { font: inherit; }
   border-left: 0 !important;
   padding-left: 0;
 }
+
+/* Tool calls are one compact green line in the chat, not a card. */
+.tool-card {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  padding: 0;
+  max-width: none;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.tool-card + .tool-card { margin-top: 4px; }
+.tool-name {
+  color: var(--accent-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+.tool-args {
+  color: var(--accent-2);
+  opacity: .75;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 38%;
+  flex: 0 1 auto;
+}
+.tool-result {
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.tool-status {
+  color: var(--muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  flex: 0 0 auto;
+}
+.tool-card.tool-error .tool-name,
+.tool-card.tool-error .tool-args,
+.tool-card.tool-error .tool-status { color: var(--danger); }

@@ -15,6 +15,8 @@ import ru.pyshkov.huginn.core.Mode;
 import ru.pyshkov.huginn.core.SessionSummary;
 
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -22,6 +24,9 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api")
 public class SessionController {
+
+    private static final DateTimeFormatter SESSION_TITLE =
+            DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
 
     private final ConversationStore store;
 
@@ -42,9 +47,11 @@ public class SessionController {
     @PostMapping("/sessions")
     public AgentSession create(@RequestBody(required = false) CreateSessionRequest request) {
         Instant now = Instant.now();
-        String title = request == null || request.title() == null || request.title().isBlank()
-                ? "Новый чат"
-                : request.title().strip();
+        String requestedTitle = request == null || request.title() == null
+                ? "" : request.title().strip();
+        String title = requestedTitle.isBlank() || "Новый чат".equals(requestedTitle)
+                ? "Сессия " + now.atZone(ZoneId.systemDefault()).format(SESSION_TITLE)
+                : requestedTitle;
         String modelId = request == null || request.modelId() == null || request.modelId().isBlank()
                 ? "qwen3.5:9b-mlx"
                 : request.modelId().strip();

@@ -6,6 +6,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
 import ru.pyshkov.huginn.agent.AgentService;
 import ru.pyshkov.huginn.agent.InMemoryConversationStore;
+import ru.pyshkov.huginn.agent.store.SqliteConversationStore;
 import ru.pyshkov.huginn.agent.model.OllamaModelPort;
 import ru.pyshkov.huginn.agent.runtime.DefaultAgentRuntime;
 import ru.pyshkov.huginn.agent.tool.CalculatorTool;
@@ -29,8 +30,13 @@ public class HuginnApplication {
     }
 
     @Bean
-    ConversationStore conversationStore() {
-        return new InMemoryConversationStore();
+    ConversationStore conversationStore(
+            @Value("${huginn.store:sqlite}") String storeType,
+            @Value("${huginn.db-path:./data/huginn.db}") String dbPath) {
+        if ("memory".equalsIgnoreCase(storeType)) {
+            return new InMemoryConversationStore();
+        }
+        return new SqliteConversationStore(dbPath);
     }
 
     @Bean

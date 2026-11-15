@@ -8,6 +8,8 @@ if [ -z "$MVN" ]; then
 fi
 "$MVN" -q -Dmaven.repo.local="$ROOT/.m2repo" -pl huginn-agent -am test-compile
 JACKSON_CP="$(find "$ROOT/.m2repo/com/fasterxml/jackson" -name '*.jar' | paste -sd: -)"
-java -cp "huginn-core/target/classes:huginn-agent/target/classes:huginn-agent/target/test-classes:$JACKSON_CP" \
-  ru.pyshkov.huginn.agent.AgentRuntimeSelfTest
+SQLITE_CP="$(find "$ROOT/.m2repo/org/xerial" -name '*.jar' | paste -sd: -)"
+CP="huginn-core/target/classes:huginn-agent/target/classes:huginn-agent/target/test-classes:$JACKSON_CP:$SQLITE_CP"
+java -cp "$CP" ru.pyshkov.huginn.agent.AgentRuntimeSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.SqliteStoreSelfTest
 echo "HUGINN_TESTS_OK"

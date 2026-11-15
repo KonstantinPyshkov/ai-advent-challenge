@@ -88,6 +88,13 @@ if [[ ! " ${MODELS[*]} " == *" $MODEL "* ]]; then
 fi
 
 echo "Модель: $MODEL"
+
+if curl -fsS --max-time 1 http://127.0.0.1:8080/api/health >/dev/null 2>&1; then
+  echo "Порт 8080 уже занят старым экземпляром Huginn." >&2
+  echo "Остановите его через Ctrl+C в его терминале и запустите скрипт снова." >&2
+  exit 1
+fi
+
 echo "Собираю Huginn..."
 "$MVN" -q -Dmaven.repo.local="$ROOT/.m2repo" -pl huginn-web -am package -DskipTests
 

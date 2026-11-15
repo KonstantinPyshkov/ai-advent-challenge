@@ -159,6 +159,10 @@ public final class OllamaModelPort implements ModelPort {
             ObjectNode node = messages.addObject();
             node.put("role", role(message));
             node.put("content", message.content() == null ? "" : message.content());
+            if (message.role() == ru.pyshkov.huginn.core.Role.TOOL
+                    && message.toolName() != null && !message.toolName().isBlank()) {
+                node.put("tool_name", message.toolName());
+            }
             if (!message.toolCalls().isEmpty()) {
                 ArrayNode calls = node.putArray("tool_calls");
                 for (ToolCall call : message.toolCalls()) {
