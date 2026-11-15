@@ -44,12 +44,17 @@ public final class OllamaModelPort implements ModelPort {
     private final String model;
     private final Duration timeout;
     private final boolean think;
+    private final int contextLimit;
+    private final int numCtx;
 
-    public OllamaModelPort(String baseUrl, String model, Duration timeout, boolean think) {
+    public OllamaModelPort(String baseUrl, String model, Duration timeout, boolean think,
+                           int contextLimit, int numCtx) {
         this.baseUrl = baseUrl.replaceAll("/+$", "");
         this.model = model;
         this.timeout = timeout;
         this.think = think;
+        this.contextLimit = contextLimit;
+        this.numCtx = numCtx;
     }
 
     @Override
@@ -60,7 +65,7 @@ public final class OllamaModelPort implements ModelPort {
                 model,
                 Mode.LOCAL,
                 new ModelCapabilities(true, true, true, false, false, true),
-                8192,
+                contextLimit,
                 null
         );
     }
@@ -191,7 +196,7 @@ public final class OllamaModelPort implements ModelPort {
         ObjectNode options = body.putObject("options");
         options.put("temperature", command.temperature());
         options.put("num_predict", command.maxTokens());
-        options.put("num_ctx", 8192);
+        options.put("num_ctx", numCtx);
         return body;
     }
 

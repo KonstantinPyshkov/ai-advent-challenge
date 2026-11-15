@@ -11,6 +11,7 @@ import ru.pyshkov.huginn.core.Mode;
 import ru.pyshkov.huginn.core.Role;
 import ru.pyshkov.huginn.core.SessionSummary;
 import ru.pyshkov.huginn.core.ToolCall;
+import ru.pyshkov.huginn.core.Usage;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -158,8 +159,8 @@ public final class SqliteConversationStore implements ConversationStore {
     private void insertMessages(Connection c, AgentSession session) throws SQLException {
         try (PreparedStatement message = c.prepareStatement("""
                 INSERT INTO messages
-                    (id, session_id, seq, role, content, tool_call_id, tool_name, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    (id, session_id, seq, role, content, tool_call_id, tool_name, usage_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """);
              PreparedStatement call = c.prepareStatement("""
                 INSERT INTO tool_calls (message_id, seq, id, name, arguments_json)
@@ -175,7 +176,8 @@ public final class SqliteConversationStore implements ConversationStore {
                 message.setString(5, m.content());
                 message.setString(6, m.toolCallId());
                 message.setString(7, m.toolName());
-                message.setString(8, m.createdAt().toString());
+                message.setString(8, usageJson(m.usage()));
+                message.setString(9, m.createdAt().toString());
                 message.executeUpdate();
 
                 int j = 0;
@@ -227,7 +229,7 @@ public final class SqliteConversationStore implements ConversationStore {
     private List<AgentMessage> readMessages(Connection c, String sessionId) throws SQLException {
         List<AgentMessage> messages = new ArrayList<>();
         try (PreparedStatement ps = c.prepareStatement("""
-                SELECT id, role, content, tool_call_id, tool_name, created_at
+                SELECT id, role, content, tool_call_id, tool_name, usage_json, created_at
                 FROM messages WHERE session_id = ? ORDER BY seq
                 """)) {
             ps.setString(1, sessionId);
@@ -241,6 +243,7 @@ public final class SqliteConversationStore implements ConversationStore {
                             readToolCalls(c, messageId),
                             rs.getString("tool_call_id"),
                             rs.getString("tool_name"),
+                            readUsage(rs.getString("usage_json")),
                             Instant.parse(rs.getString("created_at"))
                     ));
                 }
@@ -314,6 +317,7 @@ public final class SqliteConversationStore implements ConversationStore {
                         content TEXT NOT NULL,
                         tool_call_id TEXT,
                         tool_name TEXT,
+                        usage_json TEXT,
                         created_at TEXT NOT NULL,
                         FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE
                     )
@@ -329,6 +333,11 @@ public final class SqliteConversationStore implements ConversationStore {
                         FOREIGN KEY(message_id) REFERENCES messages(id) ON DELETE CASCADE
                     )
                     """);
+            try {
+                st.execute("ALTER TABLE messages ADD COLUMN usage_json TEXT");
+            } catch (SQLException ignored) {
+                // The column already exists on new databases.
+            }
             st.execute("CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, seq)");
         } catch (SQLException e) {
             throw new IllegalStateException("Не удалось инициализировать SQLite", e);
@@ -341,6 +350,28 @@ public final class SqliteConversationStore implements ConversationStore {
             st.execute("PRAGMA foreign_keys = ON");
         }
         return c;
+    }
+
+    private static String usageJson(Usage usage) {
+        if (usage == null) {
+            return null;
+        }
+        try {
+            return JSON.writeValueAsString(usage);
+        } catch (Exception e) {
+            throw new IllegalStateException("Не удалось сериализовать usage", e);
+        }
+    }
+
+    private static Usage readUsage(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return JSON.readValue(json, Usage.class);
+        } catch (Exception e) {
+            throw new IllegalStateException("Некорректный usage сообщения", e);
+        }
     }
 
     private static String toUrl(String dbPath) {

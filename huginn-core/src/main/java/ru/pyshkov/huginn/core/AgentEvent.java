@@ -7,6 +7,7 @@ public sealed interface AgentEvent permits
         AgentEvent.ToolCallRequested,
         AgentEvent.ToolResultReady,
         AgentEvent.UsageUpdated,
+        AgentEvent.ContextWarning,
         AgentEvent.TurnFinished,
         AgentEvent.AgentError {
 
@@ -26,6 +27,9 @@ public sealed interface AgentEvent permits
     }
 
     record UsageUpdated(Usage usage) implements AgentEvent {
+    }
+
+    record ContextWarning(int estimatedTokens, int limit) implements AgentEvent {
     }
 
     record TurnFinished(String content) implements AgentEvent {

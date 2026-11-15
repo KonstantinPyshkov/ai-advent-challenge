@@ -5,6 +5,7 @@ import ru.pyshkov.huginn.core.AgentEvent;
 import ru.pyshkov.huginn.core.AgentMessage;
 import ru.pyshkov.huginn.core.AgentRuntime;
 import ru.pyshkov.huginn.core.AgentSession;
+import ru.pyshkov.huginn.core.AgentSettings;
 import ru.pyshkov.huginn.core.AgentTurnResult;
 import ru.pyshkov.huginn.core.ChatCommand;
 import ru.pyshkov.huginn.core.ChatResult;
@@ -40,21 +41,33 @@ public final class DefaultAgentRuntime implements AgentRuntime {
     private final ToolRegistry tools;
     private final Clock clock;
     private final String systemPrompt;
+    private final AgentSettings settings;
 
     public DefaultAgentRuntime(ModelPort model, ToolRegistry tools) {
-        this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT);
+        this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT,
+                AgentSettings.defaults());
     }
 
     public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock) {
-        this(model, tools, clock, DEFAULT_SYSTEM_PROMPT);
+        this(model, tools, clock, DEFAULT_SYSTEM_PROMPT, AgentSettings.defaults());
+    }
+
+    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, AgentSettings settings) {
+        this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT, settings);
     }
 
     public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
                                String systemPrompt) {
+        this(model, tools, clock, systemPrompt, AgentSettings.defaults());
+    }
+
+    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
+                               String systemPrompt, AgentSettings settings) {
         this.model = model;
         this.tools = tools;
         this.clock = clock;
         this.systemPrompt = systemPrompt == null ? "" : systemPrompt.strip();
+        this.settings = settings == null ? AgentSettings.defaults() : settings;
     }
 
     @Override
@@ -63,7 +76,7 @@ public final class DefaultAgentRuntime implements AgentRuntime {
         List<AgentMessage> messages = new ArrayList<>(session.messages());
         messages.add(new AgentMessage(
                 UUID.randomUUID().toString(), Role.USER, userMessage, List.of(), null,
-                null, Instant.now(clock)));
+                null, null, Instant.now(clock)));
 
         int toolCalls = 0;
         Usage total = new Usage(0, 0, null, 0L);
@@ -73,11 +86,19 @@ public final class DefaultAgentRuntime implements AgentRuntime {
             if (!systemPrompt.isBlank()) {
                 context.add(new AgentMessage(
                         "system", Role.SYSTEM, systemPrompt, List.of(), null, null,
-                        Instant.now(clock)));
+                        null, Instant.now(clock)));
             }
             context.addAll(messages);
+
+            int limit = model.descriptor().contextLimit() == null
+                    ? 0 : model.descriptor().contextLimit();
+            int estimated = TokenEstimator.estimate(context) + settings.maxOutputTokens();
+            if (limit > 0 && estimated > limit) {
+                events.accept(new AgentEvent.ContextWarning(estimated, limit));
+            }
+
             ChatCommand command = new ChatCommand(
-                    context, tools.specs(), 0.2, 1024, false, List.of());
+                    context, tools.specs(), settings.temperature(), settings.maxOutputTokens(), false, List.of());
             ChatResult result;
             try {
                 result = model.chat(command, events);
@@ -90,13 +111,17 @@ public final class DefaultAgentRuntime implements AgentRuntime {
             AgentMessage assistant = new AgentMessage(
                     UUID.randomUUID().toString(), Role.ASSISTANT,
                     result.content() == null ? "" : result.content(),
-                    result.toolCalls(), null, null, Instant.now(clock));
+                    result.toolCalls(), null, null, result.usage(), Instant.now(clock));
             messages.add(assistant);
 
             if (result.toolCalls().isEmpty()) {
                 if (assistant.content().isBlank()) {
-                    events.accept(new AgentEvent.AgentError("Модель вернула пустой ответ"));
-                    throw new IllegalStateException("Модель вернула пустой ответ");
+                    String message = "length".equalsIgnoreCase(result.finishReason())
+                            ? "Модель исчерпала лимит вывода (" + settings.maxOutputTokens()
+                              + " токенов) до формирования ответа."
+                            : "Модель вернула пустой ответ";
+                    events.accept(new AgentEvent.AgentError(message));
+                    throw new IllegalStateException(message);
                 }
                 events.accept(new AgentEvent.TurnFinished(assistant.content()));
                 AgentSession updated = updated(session, messages);
@@ -114,7 +139,7 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                 messages.add(new AgentMessage(
                         UUID.randomUUID().toString(), Role.TOOL,
                         toolResult.content(), List.of(), toolResult.toolCallId(),
-                        toolResult.toolName(), Instant.now(clock)));
+                        toolResult.toolName(), null, Instant.now(clock)));
             }
         }
 

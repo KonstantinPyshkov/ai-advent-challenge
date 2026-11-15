@@ -12,4 +12,6 @@ SQLITE_CP="$(find "$ROOT/.m2repo/org/xerial" -name '*.jar' | paste -sd: -)"
 CP="huginn-core/target/classes:huginn-agent/target/classes:huginn-agent/target/test-classes:$JACKSON_CP:$SQLITE_CP"
 java -cp "$CP" ru.pyshkov.huginn.agent.AgentRuntimeSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.SqliteStoreSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.TokenStatsSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.ContextOverflowSelfTest
 echo "HUGINN_TESTS_OK"

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Huginn</title>
-  <link rel="stylesheet" href="/styles.css?v=day7">
+  <link rel="stylesheet" href="/styles.css?v=day16">
 </head>
 <body>
 <div class="app">
@@ -13,13 +13,14 @@
       <div class="brand-mark">H</div>
       <div>
         <div class="brand-name">Huginn</div>
-        <div class="brand-sub">local agent</div>
+        <div id="brand-sub" class="brand-sub">local agent</div>
       </div>
     </div>
 
     <button id="new-session" class="new-session">+ Новый чат</button>
 
     <div class="section-label">Чаты</div>
+    <div id="session-scope" class="session-scope"></div>
     <div id="session-list" class="session-list">
       <div class="empty-small">Пока нет чатов</div>
     </div>
@@ -38,6 +39,8 @@
       </div>
       <div id="model-badge" class="badge">local · qwen3.5:9b-mlx</div>
     </header>
+
+    <div id="context-warning" class="context-warning hidden"></div>
 
     <section id="messages" class="messages">
       <div class="welcome">
@@ -58,7 +61,7 @@
     </div>
 
     <footer class="composer">
-      <input id="message-input" type="text" placeholder="Сообщение Huginn…" autofocus>
+      <textarea id="message-input" rows="5" placeholder="Сообщение Huginn… Shift+Enter — новая строка"></textarea>
       <button id="send-button">Отправить</button>
     </footer>
   </main>
@@ -71,14 +74,30 @@
     </div>
 
     <div class="inspector-section">
-      <div class="section-label">Статистика</div>
+      <div class="section-label">Токены</div>
+      <dl class="stats">
+        <div><dt>Запрос</dt><dd id="stat-request">—</dd></div>
+        <div><dt>Ответ</dt><dd id="stat-response">—</dd></div>
+        <div><dt>История</dt><dd id="stat-history">—</dd></div>
+        <div><dt>Контекст</dt><dd id="stat-context">—</dd></div>
+      </dl>
+      <div class="context-bar"><div id="context-fill" class="context-fill"></div></div>
+    </div>
+
+    <div class="inspector-section">
+      <div class="section-label">Стоимость</div>
+      <dl class="stats">
+        <div><dt>Запрос</dt><dd id="stat-request-cost">—</dd></div>
+        <div><dt>Чат</dt><dd id="stat-chat-cost">—</dd></div>
+      </dl>
+    </div>
+
+    <div class="inspector-section">
+      <div class="section-label">Сессия</div>
       <dl class="stats">
         <div><dt>Ходов</dt><dd id="stat-turns">0</dd></div>
         <div><dt>Шагов</dt><dd id="stat-steps">0</dd></div>
-        <div><dt>Токены</dt><dd id="stat-tokens">—</dd></div>
         <div><dt>Ток/с</dt><dd id="stat-tps">—</dd></div>
-        <div><dt>Контекст</dt><dd id="stat-context">—</dd></div>
-        <div><dt>Стоимость</dt><dd id="stat-cost">—</dd></div>
       </dl>
     </div>
 
@@ -89,10 +108,12 @@
 
     <div class="inspector-section grow">
       <div class="section-label">Trace</div>
-      <div class="inspector-muted">Здесь появится лента шагов агента.</div>
+      <div id="trace-list" class="trace-list">
+        <div class="inspector-muted">Пока нет шагов</div>
+      </div>
     </div>
   </aside>
 </div>
-<script src="/app.js?v=day7"></script>
+<script src="/app.js?v=day16"></script>
 </body>
 </html>

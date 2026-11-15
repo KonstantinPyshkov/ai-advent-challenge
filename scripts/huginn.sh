@@ -33,6 +33,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+OLLAMA_OK=false
 if ! curl -fsS --max-time 2 "$OLLAMA_URL/api/tags" >/dev/null 2>&1; then
   if command -v ollama >/dev/null 2>&1; then
     echo "Ollama не запущена. Запускаю..."
@@ -46,48 +47,82 @@ if ! curl -fsS --max-time 2 "$OLLAMA_URL/api/tags" >/dev/null 2>&1; then
     done
   fi
 fi
-
-if ! curl -fsS --max-time 2 "$OLLAMA_URL/api/tags" >/dev/null 2>&1; then
-  echo "Ollama недоступна: $OLLAMA_URL" >&2
-  exit 1
+if curl -fsS --max-time 2 "$OLLAMA_URL/api/tags" >/dev/null 2>&1; then
+  OLLAMA_OK=true
 fi
 
-MODELS=()
-while IFS= read -r line; do
-  [ -n "$line" ] && MODELS+=("$line")
-done < <(curl -fsS "$OLLAMA_URL/api/tags" | python3 -c '
+MODEL_ENTRIES=()
+MODEL_LABELS=()
+if [ "$OLLAMA_OK" = true ]; then
+  LOCAL_MODELS=()
+  while IFS= read -r line; do
+    [ -n "$line" ] && LOCAL_MODELS+=("$line")
+  done < <(curl -fsS "$OLLAMA_URL/api/tags" | python3 -c '
 import json,sys
 models=[m for m in json.load(sys.stdin).get("models", []) if m.get("name","").startswith("qwen")]
 models.sort(key=lambda m: (m.get("size", 0), m.get("name", "")))
 for m in models:
     print(m.get("name",""))
 ')
-if [ "${#MODELS[@]}" -eq 0 ]; then
-  echo "Нет скачанных qwen-моделей. Загрузите модель в Ollama вручную." >&2
+  for local_model in "${LOCAL_MODELS[@]}"; do
+    MODEL_ENTRIES+=("ollama|$local_model")
+    MODEL_LABELS+=("$local_model (local)")
+  done
+fi
+
+DEEPSEEK_AVAILABLE=false
+if [ -n "${DEEPSEEK_API_KEY:-}" ]; then
+  DEEPSEEK_AVAILABLE=true
+elif [ "$(uname -s)" = "Darwin" ] && security find-generic-password   -a "${USER:-$(id -un)}" -s deepseek-api-key -w >/dev/null 2>&1; then
+  DEEPSEEK_AVAILABLE=true
+fi
+if [ "$DEEPSEEK_AVAILABLE" = true ]; then
+  MODEL_ENTRIES+=("deepseek|deepseek-flash")
+  MODEL_LABELS+=("DeepSeek V4.1 Flash (api)")
+  MODEL_ENTRIES+=("deepseek|deepseek-v4-pro")
+  MODEL_LABELS+=("DeepSeek V4 Pro (api)")
+fi
+
+if [ "${#MODEL_ENTRIES[@]}" -eq 0 ]; then
+  echo "Нет доступных моделей: Ollama не отвечает, ключ DeepSeek не найден." >&2
   exit 1
 fi
 
-MODEL="${1:-}"
-if [ -z "$MODEL" ]; then
-  echo "Доступные локальные модели:"
-  for i in "${!MODELS[@]}"; do
-    printf "  %d) %s\n" "$((i+1))" "${MODELS[$i]}"
+ENTRY="${1:-}"
+if [ -z "$ENTRY" ]; then
+  echo "Доступные модели:"
+  for i in "${!MODEL_ENTRIES[@]}"; do
+    printf "  %d) %s\n" "$((i+1))" "${MODEL_LABELS[$i]}"
   done
   printf "Выберите модель: "
   read -r choice
-  if ! [[ "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "${#MODELS[@]}" ]; then
+  if ! [[ "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "${#MODEL_ENTRIES[@]}" ]; then
     echo "Выберите модель из списка." >&2
     exit 2
   fi
-  MODEL="${MODELS[$((choice-1))]}"
+  ENTRY="${MODEL_ENTRIES[$((choice-1))]}"
+else
+  case "$ENTRY" in
+    *"|"*) ;;
+    deepseek-*) ENTRY="deepseek|$ENTRY" ;;
+    *) ENTRY="ollama|$ENTRY" ;;
+  esac
+  FOUND=false
+  for candidate in "${MODEL_ENTRIES[@]}"; do
+    if [ "$candidate" = "$ENTRY" ]; then
+      FOUND=true
+      break
+    fi
+  done
+  if [ "$FOUND" != true ]; then
+    echo "Модель недоступна: $ENTRY" >&2
+    exit 2
+  fi
 fi
 
-if [[ ! " ${MODELS[*]} " == *" $MODEL "* ]]; then
-  echo "Модель не найдена в Ollama: $MODEL" >&2
-  exit 2
-fi
-
-echo "Модель: $MODEL"
+PROVIDER="${ENTRY%%|*}"
+MODEL="${ENTRY#*|}"
+echo "Модель: $MODEL ($PROVIDER)"
 
 if curl -fsS --max-time 1 http://127.0.0.1:8080/api/health >/dev/null 2>&1; then
   echo "Порт 8080 уже занят старым экземпляром Huginn." >&2
@@ -99,7 +134,7 @@ echo "Собираю Huginn..."
 "$MVN" -q -Dmaven.repo.local="$ROOT/.m2repo" -pl huginn-web -am package -DskipTests
 
 echo "Запускаю Huginn..."
-java -jar "$JAR" --huginn.model="$MODEL" --huginn.ollama-url="$OLLAMA_URL" \
+java -jar "$JAR" --huginn.provider="$PROVIDER" --huginn.model="$MODEL" --huginn.ollama-url="$OLLAMA_URL" \
   >/tmp/huginn-app.log 2>&1 &
 APP_PID=$!
 echo "$APP_PID" > "$PID_FILE"

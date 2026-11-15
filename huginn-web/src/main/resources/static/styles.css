@@ -182,11 +182,6 @@ button, input { font: inherit; }
   font-size: 12px;
 }
 .tool-row-desc { color: var(--muted); font-size: 11px; margin-top: 2px; line-height: 1.35; }
-.tool-row-count {
-  color: var(--muted); font-variant-numeric: tabular-nums; font-size: 11px;
-  border: 1px solid var(--line); border-radius: 999px; padding: 0 6px;
-}
-
 .activity {
   border-top: 1px solid var(--line);
   background: var(--panel);
@@ -276,3 +271,149 @@ button, input { font: inherit; }
 .tool-card.tool-error .tool-name,
 .tool-card.tool-error .tool-args,
 .tool-card.tool-error .tool-status { color: var(--danger); }
+
+/* Session actions */
+.session-item { position: relative; display: flex; align-items: flex-start; gap: 4px; }
+.session-main { flex: 1; min-width: 0; cursor: pointer; }
+.session-menu-btn {
+  border: 0; background: transparent; color: var(--muted);
+  border-radius: 6px; width: 24px; height: 24px; cursor: pointer;
+  opacity: 0; flex: 0 0 auto; line-height: 1;
+}
+.session-item:hover .session-menu-btn,
+.session-item.menu-open .session-menu-btn { opacity: 1; }
+.session-menu-btn:hover { background: var(--line); color: var(--text); }
+.session-menu {
+  display: none;
+  position: absolute;
+  top: 34px;
+  right: 4px;
+  z-index: 20;
+  min-width: 150px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #1b202b;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
+}
+.session-item.menu-open .session-menu { display: flex; flex-direction: column; }
+.session-menu button {
+  border: 0; background: transparent; color: var(--text);
+  text-align: left; padding: 8px 9px; border-radius: 6px; cursor: pointer;
+}
+.session-menu button:hover { background: var(--panel-2); }
+.session-menu button[data-action="delete"] { color: var(--danger); }
+
+/* Message body and timestamp */
+.user-message {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  white-space: normal;
+}
+.user-message .message-bubble {
+  background: #1d2637;
+  border: 1px solid #2b3a55;
+  padding: 10px 13px;
+  border-radius: 12px;
+  white-space: pre-wrap;
+}
+.assistant-message { white-space: normal; }
+.assistant-message .message-bubble { white-space: pre-wrap; }
+.message-time {
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.user-message .message-time { text-align: right; }
+
+.context-bar {
+  height: 4px;
+  margin-top: 12px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+.context-fill {
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-2);
+  transition: width .25s ease;
+}
+.context-fill.danger { background: var(--danger); }
+
+.trace-list {
+  max-height: 260px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+.trace-row { display: flex; gap: 7px; min-width: 0; line-height: 1.4; }
+.trace-time { color: var(--muted); flex: 0 0 auto; opacity: .8; }
+.trace-text { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
+.trace-tool .trace-text { color: var(--accent-2); }
+.trace-tool-result .trace-text { color: var(--muted); }
+.trace-model .trace-text { color: var(--accent); }
+.trace-error .trace-text { color: var(--danger); }
+.trace-final .trace-text { color: var(--accent-2); }
+
+.session-item.incompatible { opacity: .55; }
+.model-warning {
+  max-width: 780px;
+  margin: 0 auto 18px;
+  padding: 10px 12px;
+  border: 1px solid #5b2a35;
+  border-radius: 10px;
+  color: #ffb3c0;
+  background: rgba(255, 122, 144, .06);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.session-scope {
+  color: var(--muted);
+  font-size: 10px;
+  margin: -4px 0 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.composer { align-items: flex-end; }
+.composer textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 7.6em;
+  max-height: 12em;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  outline: none;
+  resize: vertical;
+  overflow-y: auto;
+  font: inherit;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.composer textarea:focus { border-color: var(--accent); }
+.composer textarea:disabled { opacity: .45; cursor: not-allowed; }
+
+.context-warning {
+  margin: 10px 18px 0;
+  padding: 8px 11px;
+  border: 1px solid #5b4a2a;
+  border-radius: 9px;
+  color: #f0d49a;
+  background: rgba(240, 212, 154, .06);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.context-warning.hidden { display: none; }
+.trace-warning .trace-text { color: #f0d49a; }

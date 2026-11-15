@@ -4,8 +4,13 @@ const state = {
   current: null,
   streaming: false,
   tools: [],
-  toolUsage: {},
-  stats: { turns: 0, steps: 0, tokens: 0, tps: null, context: null }
+  trace: [],
+  stats: {
+    turns: 0, steps: 0, tps: null,
+    requestTokens: 0, responseTokens: 0, historyTokens: 0,
+    contextTokens: 0, contextLimit: 0, contextPercent: 0,
+    requestCostRub: null, chatCostRub: null
+  }
 };
 
 const $ = (id) => document.getElementById(id);
@@ -25,9 +30,16 @@ async function loadConfig() {
     state.config = await api('/api/config');
     $('model-badge').textContent =
       `${state.config.mode.toLowerCase()} · ${state.config.model}`;
+    $('brand-sub').textContent = `${state.config.mode.toLowerCase()} agent`;
   } catch (e) {
     state.config = { mode: 'LOCAL', model: 'qwen3.5:9b-mlx', contextLimit: 8192 };
   }
+}
+
+function isCompatible(session) {
+  return !!session && !!state.config
+    && session.mode === state.config.mode
+    && session.modelId === state.config.model;
 }
 
 async function loadTools() {
@@ -51,9 +63,26 @@ function renderTools() {
         <div class="tool-row-name">${escapeHtml(tool.name)}</div>
         <div class="tool-row-desc">${escapeHtml(tool.description || '')}</div>
       </div>
-      <span class="tool-row-count">${state.toolUsage[tool.name] || 0}</span>
     </div>
   `).join('');
+}
+
+async function loadStats(id) {
+  if (!id) return;
+  try {
+    const stats = await api(`/api/sessions/${id}/stats`);
+    state.stats.requestTokens = stats.requestTokens || 0;
+    state.stats.responseTokens = stats.responseTokens || 0;
+    state.stats.historyTokens = stats.historyTokens || 0;
+    state.stats.contextTokens = stats.contextTokens || 0;
+    state.stats.contextLimit = stats.contextLimit || 0;
+    state.stats.contextPercent = stats.contextPercent || 0;
+    state.stats.requestCostRub = stats.requestCostRub;
+    state.stats.chatCostRub = stats.chatCostRub;
+    updateStats();
+  } catch (e) {
+    // Stats are optional for an empty or deleted session.
+  }
 }
 
 async function loadHealth() {
@@ -78,18 +107,47 @@ async function loadSessions() {
 
 function renderSessions() {
   const list = $('session-list');
+  $('session-scope').textContent = state.config
+    ? `Все модели · текущая ${state.config.model}` : 'Все модели';
   if (!state.sessions.length) {
     list.innerHTML = '<div class="empty-small">Пока нет чатов</div>';
     return;
   }
   list.innerHTML = state.sessions.map(session => `
-    <div class="session-item ${state.current?.id === session.id ? 'active' : ''}" data-id="${session.id}">
-      <div class="session-title">${escapeHtml(session.title)}</div>
-      <div class="session-meta">${session.mode.toLowerCase()} · ${escapeHtml(session.modelId)}</div>
+    <div class="session-item ${state.current?.id === session.id ? 'active' : ''} ${isCompatible(session) ? '' : 'incompatible'}" data-id="${session.id}">
+      <div class="session-main" data-open="${session.id}">
+        <div class="session-title">${escapeHtml(session.title)}</div>
+        <div class="session-meta">${session.mode.toLowerCase()} · ${escapeHtml(session.modelId)}</div>
+      </div>
+      <button class="session-menu-btn" type="button" title="Действия">⋯</button>
+      <div class="session-menu">
+        <button type="button" data-action="rename">Переименовать</button>
+        <button type="button" data-action="delete">Удалить</button>
+      </div>
     </div>
   `).join('');
   list.querySelectorAll('.session-item').forEach(item => {
-    item.addEventListener('click', () => openSession(item.dataset.id));
+    const id = item.dataset.id;
+    const session = state.sessions.find(s => s.id === id);
+    item.querySelector('[data-open]').addEventListener('click', () => openSession(id));
+    item.querySelector('.session-menu-btn').addEventListener('click', (event) => {
+      event.stopPropagation();
+      const open = item.classList.contains('menu-open');
+      document.querySelectorAll('.session-item.menu-open')
+        .forEach(other => other.classList.remove('menu-open'));
+      if (!open) item.classList.add('menu-open');
+    });
+    item.querySelectorAll('.session-menu button').forEach(button => {
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        item.classList.remove('menu-open');
+        if (button.dataset.action === 'rename') {
+          renameSession(id, session.title);
+        } else {
+          deleteSession(id, session.title);
+        }
+      });
+    });
   });
 }
 
@@ -108,18 +166,31 @@ async function createSession() {
 
 async function openSession(id) {
   state.current = await api(`/api/sessions/${id}`);
-  state.stats = { turns: 0, steps: 0, tokens: 0, tps: null, context: null };
-  state.toolUsage = {};
+  state.stats = {
+    turns: 0, steps: 0, tps: null,
+    requestTokens: 0, responseTokens: 0, historyTokens: 0,
+    contextTokens: 0, contextLimit: 0, contextPercent: 0,
+    requestCostRub: null, chatCostRub: null
+  };
   clearActivity();
+  $('context-warning').classList.add('hidden');
+  state.trace = [];
+  renderTrace();
   renderTools();
   renderSessions();
   $('chat-title').textContent = state.current.title;
   $('chat-subtitle').textContent = `${state.current.mode.toLowerCase()} · ${state.current.modelId}`;
   $('inspector-model').textContent = state.current.modelId;
   $('inspector-mode').textContent = state.current.mode.toLowerCase();
-  $('message-input').disabled = false;
-  $('send-button').disabled = false;
+  const compatible = isCompatible(state.current);
+  $('message-input').disabled = !compatible;
+  $('send-button').disabled = !compatible;
+  if (!compatible) {
+    $('chat-subtitle').textContent =
+      `чат создан с ${state.current.modelId} · текущая модель ${state.config?.model || '—'}`;
+  }
   renderMessages();
+  await loadStats(state.current.id);
   updateStats();
 }
 
@@ -137,14 +208,23 @@ function renderMessages() {
     return;
   }
   box.innerHTML = '';
+  if (!isCompatible(state.current)) {
+    const warning = document.createElement('div');
+    warning.className = 'model-warning';
+    warning.textContent =
+      `Этот чат создан с моделью ${state.current.modelId}. `
+      + `Текущая модель — ${state.config?.model || '—'}. `
+      + 'Создайте новый чат, чтобы продолжить.';
+    box.appendChild(warning);
+  }
   const calls = new Map();
   messages.forEach(message => (message.toolCalls || []).forEach(call => calls.set(call.id, call)));
   messages.forEach(message => {
     if (message.role === 'USER') {
-      box.appendChild(userBubble(message.content));
+      box.appendChild(userBubble(message.content, message.createdAt));
     } else if (message.role === 'ASSISTANT') {
       if (message.content && message.content.trim()) {
-        box.appendChild(assistantBubble(message.content));
+        box.appendChild(assistantBubble(message.content, message.createdAt));
       }
     } else if (message.role === 'TOOL') {
       const call = calls.get(message.toolCallId);
@@ -159,28 +239,78 @@ function renderMessages() {
   scrollBottom();
 }
 
-function userBubble(text) {
+function appendTrace(kind, text) {
+  const now = new Date();
+  state.trace.push({
+    kind,
+    text,
+    time: now.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  });
+  if (state.trace.length > 120) state.trace.shift();
+  renderTrace();
+}
+
+function renderTrace() {
+  const list = $('trace-list');
+  if (!state.trace.length) {
+    list.innerHTML = '<div class="inspector-muted">Пока нет шагов</div>';
+    return;
+  }
+  list.innerHTML = state.trace.map(entry => `
+    <div class="trace-row trace-${escapeHtml(entry.kind)}">
+      <span class="trace-time">${escapeHtml(entry.time)}</span>
+      <span class="trace-text">${escapeHtml(entry.text)}</span>
+    </div>
+  `).join('');
+  list.scrollTop = list.scrollHeight;
+}
+
+function formatMessageTime(value) {
+  const date = value ? new Date(value) : new Date();
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  const sameDay = date.toDateString() === now.toDateString();
+  return sameDay
+    ? date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+    : date.toLocaleString('ru-RU', {
+        day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
+      });
+}
+
+function messageWithTime(role, text, createdAt) {
   const el = document.createElement('div');
-  el.className = 'message user-message';
-  el.textContent = text;
+  el.className = `message ${role}-message`;
+  const bubble = document.createElement('div');
+  bubble.className = 'message-bubble';
+  bubble.textContent = text;
+  const time = document.createElement('div');
+  time.className = 'message-time';
+  time.textContent = formatMessageTime(createdAt);
+  el.append(bubble, time);
   return el;
 }
 
-function assistantBubble(text) {
-  const el = document.createElement('div');
-  el.className = 'message assistant-message';
-  el.textContent = text;
-  return el;
+function userBubble(text, createdAt) {
+  return messageWithTime('user', text, createdAt);
+}
+
+function assistantBubble(text, createdAt) {
+  return messageWithTime('assistant', text, createdAt);
 }
 
 function createLiveAssistant() {
   const el = document.createElement('div');
   el.className = 'message assistant-message live';
   el.innerHTML = `
-    <div class="assistant-text"></div>
+    <div class="assistant-text message-bubble"></div>
+    <div class="message-time"></div>
     <div class="tool-list"></div>`;
   $('messages').appendChild(el);
-  return { el, text: el.querySelector('.assistant-text') };
+  return {
+    el,
+    text: el.querySelector('.assistant-text'),
+    time: el.querySelector('.message-time')
+  };
 }
 
 let activityReasoning = '';
@@ -232,8 +362,56 @@ function toolCard(name, args, content, error) {
   return el;
 }
 
+async function renameSession(id, currentTitle) {
+  const title = window.prompt('Новое имя чата', currentTitle);
+  if (title === null) return;
+  const trimmed = title.trim();
+  if (!trimmed) return;
+  if (trimmed.length > 80) {
+    window.alert('Имя должно быть не длиннее 80 символов.');
+    return;
+  }
+  try {
+    const updated = await api(`/api/sessions/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title: trimmed })
+    });
+    if (state.current?.id === id) {
+      state.current.title = updated.title;
+      $('chat-title').textContent = updated.title;
+    }
+    await loadSessions();
+  } catch (e) {
+    window.alert('Не удалось переименовать чат: ' + e.message);
+  }
+}
+
+async function deleteSession(id, title) {
+  if (!window.confirm(`Удалить чат «${title}»?\nИстория будет удалена.`)) return;
+  try {
+    await api(`/api/sessions/${id}`, { method: 'DELETE' });
+    if (state.current?.id === id) {
+      state.current = null;
+    }
+    await loadSessions();
+    if (!state.sessions.length) {
+      await createSession();
+    } else if (!state.current) {
+      const compatible = state.sessions.find(isCompatible);
+      if (compatible) {
+        await openSession(compatible.id);
+      } else {
+        await createSession();
+      }
+    }
+  } catch (e) {
+    window.alert('Не удалось удалить чат: ' + e.message);
+  }
+}
+
 async function sendMessage() {
   if (state.streaming) return;
+  if (state.current && !isCompatible(state.current)) return;
   const input = $('message-input');
   const content = input.value.trim();
   if (!content) return;
@@ -253,7 +431,7 @@ async function sendMessage() {
   input.disabled = true;
   $('send-button').disabled = true;
   $('messages').querySelector('.welcome')?.remove();
-  $('messages').appendChild(userBubble(content));
+  $('messages').appendChild(userBubble(content, new Date().toISOString()));
 
   const live = createLiveAssistant();
   live.text.textContent = '…';
@@ -294,8 +472,7 @@ async function sendMessage() {
             const card = toolCard(payload.name, payload.arguments, '…', false);
             live.el.querySelector('.tool-list').appendChild(card);
             toolCards.set(payload.id, card);
-            state.toolUsage[payload.name] = (state.toolUsage[payload.name] || 0) + 1;
-            renderTools();
+            appendTrace('tool', `${payload.name} ${JSON.stringify(payload.arguments || {})}`);
           } else if (kind === 'tool_result') {
             const card = toolCards.get(payload.id);
             if (card) {
@@ -303,24 +480,43 @@ async function sendMessage() {
               card.querySelector('.tool-status').textContent = payload.error ? 'error' : 'ok';
               card.querySelector('.tool-result').textContent = payload.content || '';
             }
+            const result = String(payload.content || '').replace(/\s+/g, ' ').trim();
+            appendTrace(payload.error ? 'error' : 'tool-result',
+              `${payload.name || 'tool'} → ${result.length > 100 ? result.slice(0, 100) + '…' : result}`);
+          } else if (kind === 'context_warning') {
+            const warning = $('context-warning');
+            warning.textContent =
+              `Контекст ~${payload.estimatedTokens} токенов при лимите ${payload.limit}. `
+              + 'Запрос отправлен, но модель может обрезать историю или вернуть ошибку.';
+            warning.classList.remove('hidden');
+            appendTrace('warning',
+              `Контекст ~${payload.estimatedTokens} / ${payload.limit}`);
           } else if (kind === 'usage') {
             state.stats.steps += 1;
-            state.stats.tokens += payload.totalTokens || 0;
+            state.stats.requestTokens += payload.totalTokens || 0;
+            state.stats.responseTokens = payload.completionTokens || 0;
+            state.stats.contextTokens = payload.promptTokens || 0;
             state.stats.tps = payload.tokensPerSecond;
-            state.stats.context = state.config?.contextLimit
-              ? Math.round(100 * state.stats.tokens / state.config.contextLimit) : null;
             updateStats();
+            appendTrace('model',
+              `Модель · ${payload.promptTokens || 0} → ${payload.completionTokens || 0} токенов`);
           } else if (kind === 'final') {
             finalText = payload.content || '';
+            live.time.textContent = formatMessageTime(new Date().toISOString());
             finishActivity(false);
+            appendTrace('final', 'Ответ готов');
           } else if (kind === 'agent_error') {
             errorText = payload.message || 'неизвестная';
             live.text.textContent = 'Ошибка: ' + errorText;
             live.el.classList.add('message-error');
+            live.time.textContent = formatMessageTime(new Date().toISOString());
             finishActivity(true);
+            appendTrace('error', 'Ошибка: ' + errorText);
           } else if (kind === 'turn_started') {
             state.stats.turns += 1;
+            $('context-warning').classList.add('hidden');
             updateStats();
+            appendTrace('turn', 'Ход начат');
           }
         });
       }
@@ -340,6 +536,7 @@ async function sendMessage() {
     $('send-button').disabled = false;
     input.focus();
     await loadSessions();
+    await loadStats(state.current?.id);
     scrollBottom();
   }
 }
@@ -357,15 +554,33 @@ function handleSse(block, live, onEvent) {
   onEvent(event, payload);
 }
 
+function formatNumber(value) {
+  return value == null ? '—' : Number(value).toLocaleString('ru-RU');
+}
+
+function formatRub(value) {
+  if (value == null) return '—';
+  return Number(value).toLocaleString('ru-RU', {
+    minimumFractionDigits: 4,
+    maximumFractionDigits: 4
+  }) + ' ₽';
+}
+
 function updateStats() {
+  $('stat-request').textContent = formatNumber(state.stats.requestTokens);
+  $('stat-response').textContent = formatNumber(state.stats.responseTokens);
+  $('stat-history').textContent = formatNumber(state.stats.historyTokens);
+  $('stat-context').textContent = state.stats.contextLimit
+    ? `${state.stats.contextPercent || 0}%` : '—';
+  $('stat-request-cost').textContent = formatRub(state.stats.requestCostRub);
+  $('stat-chat-cost').textContent = formatRub(state.stats.chatCostRub);
   $('stat-turns').textContent = String(state.stats.turns);
   $('stat-steps').textContent = String(state.stats.steps);
-  $('stat-tokens').textContent = state.stats.tokens ? state.stats.tokens : '—';
   $('stat-tps').textContent = state.stats.tps
     ? `${Math.round(state.stats.tps)}` : '—';
-  $('stat-context').textContent = state.stats.context != null
-    ? `${state.stats.context}%` : '—';
-  $('stat-cost').textContent = '—';
+  const pct = Math.max(0, Math.min(100, state.stats.contextPercent || 0));
+  $('context-fill').style.width = `${pct}%`;
+  $('context-fill').classList.toggle('danger', pct >= 90);
 }
 
 function scrollBottom() {
@@ -386,6 +601,11 @@ $('activity-toggle').addEventListener('click', () => {
   if (open) $('activity-text').scrollTop = $('activity-text').scrollHeight;
 });
 
+document.addEventListener('click', () => {
+  document.querySelectorAll('.session-item.menu-open')
+    .forEach(item => item.classList.remove('menu-open'));
+});
+
 $('new-session').addEventListener('click', () => createSession().catch(console.error));
 $('send-button').addEventListener('click', sendMessage);
 $('message-input').addEventListener('keydown', (event) => {
@@ -401,14 +621,9 @@ $('message-input').addEventListener('keydown', (event) => {
   await loadTools();
   await loadSessions();
 
-  // The user should be able to type immediately. Open the latest chat,
-  // or create an empty one on first visit.
+  // Every UI launch starts with a fresh chat for the current model.
   try {
-    if (state.sessions.length) {
-      await openSession(state.sessions[0].id);
-    } else {
-      await createSession();
-    }
+    await createSession();
   } catch (e) {
     $('messages').innerHTML =
       `<div class="message message-error">Не удалось открыть чат: ${escapeHtml(e.message)}</div>`;

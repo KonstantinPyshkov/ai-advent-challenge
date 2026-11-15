@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @RestController
 @RequestMapping("/api")
@@ -34,12 +35,20 @@ public class ChatController {
             produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter send(@PathVariable("id") String id, @RequestBody MessageRequest request) {
         SseEmitter emitter = new SseEmitter(300_000L);
+        AtomicBoolean errorSent = new AtomicBoolean(false);
         executor.submit(() -> {
             try {
-                service.send(id, request.content(), event -> send(emitter, event));
+                service.send(id, request.content(), event -> {
+                    if (event instanceof AgentEvent.AgentError) {
+                        errorSent.set(true);
+                    }
+                    send(emitter, event);
+                });
                 emitter.complete();
             } catch (RuntimeException e) {
-                send(emitter, new AgentEvent.AgentError(e.getMessage()));
+                if (!errorSent.get()) {
+                    send(emitter, new AgentEvent.AgentError(e.getMessage()));
+                }
                 emitter.complete();
             }
         });
@@ -75,6 +84,11 @@ public class ChatController {
                     data.put("name", result.result().toolName());
                     data.put("content", result.result().content());
                     data.put("error", result.result().error());
+                }
+                case AgentEvent.ContextWarning warning -> {
+                    name = "context_warning";
+                    data.put("estimatedTokens", warning.estimatedTokens());
+                    data.put("limit", warning.limit());
                 }
                 case AgentEvent.UsageUpdated usage -> {
                     name = "usage";

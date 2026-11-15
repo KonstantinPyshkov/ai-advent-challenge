@@ -7,6 +7,8 @@ import org.springframework.context.annotation.Bean;
 import ru.pyshkov.huginn.agent.AgentService;
 import ru.pyshkov.huginn.agent.InMemoryConversationStore;
 import ru.pyshkov.huginn.agent.store.SqliteConversationStore;
+import ru.pyshkov.huginn.agent.model.DeepSeekKeyResolver;
+import ru.pyshkov.huginn.agent.model.DeepSeekModelPort;
 import ru.pyshkov.huginn.agent.model.OllamaModelPort;
 import ru.pyshkov.huginn.agent.runtime.DefaultAgentRuntime;
 import ru.pyshkov.huginn.agent.tool.CalculatorTool;
@@ -14,6 +16,7 @@ import ru.pyshkov.huginn.agent.tool.CityTimeTool;
 import ru.pyshkov.huginn.agent.tool.CurrentTimeTool;
 import ru.pyshkov.huginn.agent.tool.ToolRegistry;
 import ru.pyshkov.huginn.core.AgentRuntime;
+import ru.pyshkov.huginn.core.AgentSettings;
 import ru.pyshkov.huginn.core.ConversationStore;
 import ru.pyshkov.huginn.core.ModelPort;
 
@@ -50,20 +53,44 @@ public class HuginnApplication {
 
     @Bean
     ModelPort modelPort(
-            @Value("${huginn.ollama-url:http://127.0.0.1:11434}") String url,
+            @Value("${huginn.provider:ollama}") String provider,
+            @Value("${huginn.ollama-url:http://127.0.0.1:11434}") String ollamaUrl,
+            @Value("${huginn.deepseek-url:https://api.deepseek.com}") String deepSeekUrl,
+            @Value("${huginn.deepseek-key:}") String deepSeekKey,
             @Value("${huginn.model:qwen3.5:9b-mlx}") String model,
-            @Value("${huginn.think:true}") boolean think) {
-        return new OllamaModelPort(url, model, Duration.ofSeconds(300), think);
+            @Value("${huginn.think:true}") boolean think,
+            @Value("${huginn.context-limit:8192}") int contextLimit,
+            @Value("${huginn.num-ctx:8192}") int numCtx) {
+        if ("deepseek".equalsIgnoreCase(provider)) {
+            return new DeepSeekModelPort(
+                    deepSeekUrl, model, DeepSeekKeyResolver.resolve(deepSeekKey),
+                    Duration.ofSeconds(300));
+        }
+        return new OllamaModelPort(
+                ollamaUrl, model, Duration.ofSeconds(300), think, contextLimit, numCtx);
     }
 
     @Bean
-    AgentRuntime agentRuntime(ModelPort model, ToolRegistry tools) {
-        return new DefaultAgentRuntime(model, tools);
+    AgentSettings agentSettings(
+            @Value("${huginn.max-steps:8}") int maxSteps,
+            @Value("${huginn.max-tool-calls:8}") int maxToolCalls,
+            @Value("${huginn.tool-timeout-seconds:10}") long toolTimeout,
+            @Value("${huginn.request-timeout-seconds:120}") long requestTimeout,
+            @Value("${huginn.temperature:0.2}") double temperature,
+            @Value("${huginn.max-output-tokens:4096}") int maxOutputTokens) {
+        return new AgentSettings(maxSteps, maxToolCalls,
+                Duration.ofSeconds(toolTimeout), Duration.ofSeconds(requestTimeout),
+                temperature, maxOutputTokens);
     }
 
     @Bean
-    AgentService agentService(ConversationStore store, AgentRuntime runtime) {
-        return new AgentService(store, runtime);
+    AgentRuntime agentRuntime(ModelPort model, ToolRegistry tools, AgentSettings settings) {
+        return new DefaultAgentRuntime(model, tools, settings);
+    }
+
+    @Bean
+    AgentService agentService(ConversationStore store, AgentRuntime runtime, ModelPort model) {
+        return new AgentService(store, runtime, model);
     }
 
     @Bean(destroyMethod = "shutdown")

@@ -1,17 +1,21 @@
 package ru.pyshkov.huginn.web;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import ru.pyshkov.huginn.core.AgentLimits;
+import ru.pyshkov.huginn.core.AgentSettings;
 import ru.pyshkov.huginn.core.AgentSession;
 import ru.pyshkov.huginn.core.ConversationStore;
 import ru.pyshkov.huginn.core.Mode;
+import ru.pyshkov.huginn.core.ModelPort;
 import ru.pyshkov.huginn.core.SessionSummary;
 
 import java.time.Instant;
@@ -26,12 +30,16 @@ import java.util.UUID;
 public class SessionController {
 
     private static final DateTimeFormatter SESSION_TITLE =
-            DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
+            DateTimeFormatter.ofPattern("dd.MM.yyyy, HH:mm");
 
     private final ConversationStore store;
+    private final AgentSettings settings;
+    private final ModelPort model;
 
-    public SessionController(ConversationStore store) {
+    public SessionController(ConversationStore store, AgentSettings settings, ModelPort model) {
         this.store = store;
+        this.settings = settings;
+        this.model = model;
     }
 
     @GetMapping("/health")
@@ -50,7 +58,7 @@ public class SessionController {
         String requestedTitle = request == null || request.title() == null
                 ? "" : request.title().strip();
         String title = requestedTitle.isBlank() || "Новый чат".equals(requestedTitle)
-                ? "Сессия " + now.atZone(ZoneId.systemDefault()).format(SESSION_TITLE)
+                ? "Чат " + now.atZone(ZoneId.systemDefault()).format(SESSION_TITLE)
                 : requestedTitle;
         String modelId = request == null || request.modelId() == null || request.modelId().isBlank()
                 ? "qwen3.5:9b-mlx"
@@ -65,7 +73,12 @@ public class SessionController {
                 List.of(),
                 Map.of(),
                 null,
-                AgentLimits.defaults(),
+                new AgentLimits(
+                        settings.maxSteps(),
+                        settings.maxToolCalls(),
+                        settings.toolTimeout(),
+                        settings.requestTimeout(),
+                        model.descriptor().contextLimit()),
                 now,
                 now
         );
@@ -79,6 +92,29 @@ public class SessionController {
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
+    @PatchMapping("/sessions/{id}")
+    public ResponseEntity<AgentSession> rename(@PathVariable("id") String id,
+                                               @RequestBody RenameSessionRequest request) {
+        if (request == null || request.title() == null || request.title().isBlank()) {
+            return ResponseEntity.badRequest().build();
+        }
+        String title = request.title().strip();
+        if (title.length() > 80) {
+            return ResponseEntity.badRequest().build();
+        }
+        return store.find(id)
+                .map(session -> {
+                    java.time.Instant now = java.time.Instant.now();
+                    AgentSession updated = new AgentSession(
+                            session.id(), title, session.mode(), session.modelId(),
+                            session.strategy(), session.messages(), session.facts(),
+                            session.summary(), session.limits(), session.createdAt(), now);
+                    store.save(updated);
+                    return ResponseEntity.ok(updated);
+                })
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).build());
+    }
+
     @DeleteMapping("/sessions/{id}")
     public ResponseEntity<Void> delete(@PathVariable("id") String id) {
         store.delete(id);
@@ -86,5 +122,8 @@ public class SessionController {
     }
 
     public record CreateSessionRequest(String title, Mode mode, String modelId) {
+    }
+
+    public record RenameSessionRequest(String title) {
     }
 }
