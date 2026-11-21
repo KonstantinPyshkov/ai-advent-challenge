@@ -17,6 +17,11 @@ java -cp "$CP" ru.pyshkov.huginn.agent.ContextOverflowSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.SummaryServiceSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.FactsServiceSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.MemoryServiceSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.MemoryPolicySelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.MemoryConflictSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.MemoryMigrationSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.FactsMemorySelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.TaskMemoryCleanupSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.ProfileServiceSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.TaskServiceSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.TaskChatToolsSelfTest

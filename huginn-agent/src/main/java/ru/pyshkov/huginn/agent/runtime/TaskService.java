@@ -32,13 +32,19 @@ public final class TaskService {
             List.of(GOAL, CONTEXT, CONSTRAINTS, DONE_CRITERIA);
 
     private final TaskStore store;
+    private final TaskLifecycleListener listener;
 
     public TaskService() {
-        this(new InMemoryTaskStore());
+        this(new InMemoryTaskStore(), TaskLifecycleListener.NONE);
     }
 
     public TaskService(TaskStore store) {
+        this(store, TaskLifecycleListener.NONE);
+    }
+
+    public TaskService(TaskStore store, TaskLifecycleListener listener) {
         this.store = store;
+        this.listener = listener == null ? TaskLifecycleListener.NONE : listener;
     }
 
     public synchronized boolean isEnabled(String sessionId) {
@@ -50,12 +56,19 @@ public final class TaskService {
 
     public synchronized TaskState setEnabled(String sessionId, boolean enabled) {
         TaskState current = get(sessionId);
+        if (enabled && current.stage() == TaskStage.DONE) {
+            current = save(initial(sessionId));
+        }
         if (current.enabled() == enabled) {
             return current;
         }
-        return save(update(current, current.stage(), current.step(),
+        TaskState saved = save(update(current, current.stage(), current.step(),
                 current.expectedAction(), current.note(), current.paused(), enabled,
                 current.validationPassed(), current.validationMessage(), current.data()));
+        if (enabled) {
+            listener.started(sessionId);
+        }
+        return saved;
     }
 
     public synchronized TaskState get(String sessionId) {
@@ -232,7 +245,11 @@ public final class TaskService {
 
         TaskState next = update(current, target, stepFor(target), expected,
                 note, false, current.enabled(), passed, message, data);
-        return save(next);
+        TaskState saved = save(next);
+        if (target == TaskStage.DONE) {
+            listener.completed(sessionId);
+        }
+        return saved;
     }
 
     /**

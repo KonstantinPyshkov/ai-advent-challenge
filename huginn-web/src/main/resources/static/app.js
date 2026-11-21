@@ -361,9 +361,87 @@ async function loadStats(id) {
   }
 }
 
+function memoryTime(value) {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+
+function memoryKindLabel(kind) {
+  if (kind === 'LIST') return 'список';
+  if (kind === 'EPHEMERAL') return 'до завершения';
+  return 'перезапись';
+}
+
+function renderMemoryRules(data) {
+  const kinds = data.kinds || {};
+  const rules = data.rules || [];
+  const source = data.policySource === 'file'
+    ? `из файла v${data.policyVersion || 0}`
+    : 'по умолчанию';
+  $('memory-rules').textContent =
+    `Правил ${rules.length} · ${source} · перезапись ${kinds.SINGLE || 0} · `
+    + `список ${kinds.LIST || 0} · до завершения ${kinds.EPHEMERAL || 0}`;
+}
+
+function memoryFactHtml(record) {
+  const kind = memoryKindLabel(record.kind);
+  if (record.kind === 'LIST') {
+    const items = (record.items || []).map(item =>
+      `<li>${escapeHtml(item.v)} <span class="memory-time">${memoryTime(item.at)}</span></li>`
+    ).join('');
+    return `<div class="memory-fact">`
+      + `<div class="memory-fact-head"><span class="memory-key">${escapeHtml(record.key)}</span>`
+      + `<span class="memory-kind">${kind}</span></div>`
+      + `<ul class="memory-list">${items || '<li>—</li>'}</ul></div>`;
+  }
+  return `<div class="memory-fact">`
+    + `<div class="memory-fact-head"><span class="memory-key">${escapeHtml(record.key)}</span>`
+    + `<span class="memory-time">${memoryTime(record.recordedAt)}</span>`
+    + `<span class="memory-kind">${kind}</span></div>`
+    + `<div class="memory-value">${escapeHtml(record.value)}</div></div>`;
+}
+
+function renderMemoryFacts(data) {
+  const working = data.working || [];
+  const longTerm = data.longTerm || [];
+  const box = $('memory-facts');
+  if (!working.length && !longTerm.length) {
+    box.innerHTML = '<div class="inspector-muted">Фактов пока нет</div>';
+    return;
+  }
+  let html = '';
+  if (working.length) {
+    html += '<div class="memory-group">Рабочая</div>'
+      + working.map(memoryFactHtml).join('');
+  }
+  if (longTerm.length) {
+    html += '<div class="memory-group">Долговременная</div>'
+      + longTerm.map(memoryFactHtml).join('');
+  }
+  box.innerHTML = html;
+}
+
+function renderMemoryCleanup(data) {
+  const box = $('memory-cleanup');
+  const cleanup = data.lastCleanup;
+  if (!cleanup) {
+    box.textContent = 'Очистка: —';
+    box.classList.remove('ok');
+    return;
+  }
+  box.textContent = `Очистка: ${memoryTime(cleanup.changedAt)} · после DONE · `
+    + `удалено ${cleanup.oldValue || '0'} · long-term сохранён`;
+  box.classList.add('ok');
+}
+
 async function loadMemory() {
   if (!state.current) {
     $('memory-info').textContent = '—';
+    $('memory-rules').textContent = '—';
+    $('memory-facts').innerHTML = '<div class="inspector-muted">Фактов пока нет</div>';
+    $('memory-cleanup').textContent = 'Очистка: —';
     return;
   }
   try {
@@ -375,8 +453,91 @@ async function loadMemory() {
       `Short: ${data.shortTerm?.count || 0} / ${data.shortTerm?.tokens || 0} ток. · `
       + `Working: ${working} / ${data.workingTokens || 0} ток. · `
       + `Long-term: ${longTerm} / ${data.longTermTokens || 0} ток.`;
+    renderMemoryRules(data);
+    renderMemoryFacts(data);
+    renderMemoryCleanup(data);
+    $('memory-prompt-result').classList.add('hidden');
   } catch (e) {
     $('memory-info').textContent = 'Ошибка памяти';
+  }
+}
+
+const MEMORY_ACTION_LABELS = {
+  CREATE: 'создан',
+  REPLACE: 'замена',
+  APPEND: 'дополнение',
+  IGNORE_STALE: 'старый отклонён',
+  CLEAR_WORKING: 'очистка'
+};
+
+function memoryChangeValue(value) {
+  if (!value) return '—';
+  const text = String(value);
+  return text.length > 120 ? text.slice(0, 120) + '…' : text;
+}
+
+async function openMemoryChanges() {
+  if (!state.current) return;
+  const modal = $('memory-changes-modal');
+  const body = $('memory-changes-body');
+  modal.classList.remove('hidden');
+  body.innerHTML = '<div class="inspector-muted">Загрузка…</div>';
+  try {
+    const changes = await api(
+      `/api/memory/changes?sessionId=${encodeURIComponent(state.current.id)}&limit=100`);
+    if (!changes.length) {
+      body.innerHTML = '<div class="inspector-muted">Изменений пока нет</div>';
+      return;
+    }
+    const rows = changes.map(change => `
+      <tr>
+        <td>${memoryTime(change.changedAt)}</td>
+        <td>${escapeHtml(change.key)}</td>
+        <td><span class="history-action">${MEMORY_ACTION_LABELS[change.action] || change.action}</span></td>
+        <td>${escapeHtml(memoryChangeValue(change.oldValue))}</td>
+        <td>${escapeHtml(memoryChangeValue(change.newValue))}</td>
+        <td>${escapeHtml(change.reason || '')}</td>
+      </tr>
+    `).join('');
+    body.innerHTML = `<table class="history-table">`
+      + `<thead><tr><th>Время</th><th>Ключ</th><th>Действие</th>`
+      + `<th>Было</th><th>Стало</th><th>Причина</th></tr></thead>`
+      + `<tbody>${rows}</tbody></table>`;
+  } catch (e) {
+    body.innerHTML = `<div class="inspector-muted">Ошибка журнала: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function checkMemoryPrompt() {
+  if (!state.current) return;
+  const box = $('memory-prompt-result');
+  box.classList.remove('hidden', 'ok', 'bad');
+  box.textContent = 'Проверка…';
+  try {
+    const data = await api(
+      `/api/memory/prompt?sessionId=${encodeURIComponent(state.current.id)}`);
+    const leaks = data.leaks || [];
+    const duplicates = data.duplicates || [];
+    const current = Object.keys(data.current || {}).length;
+    if (leaks.length || duplicates.length) {
+      const parts = [];
+      if (leaks.length) {
+        parts.push(`Утечек в блоке памяти: ${leaks.length} · `
+          + leaks.map(leak => `${leak.key}: ${leak.value}`).join('; '));
+      }
+      if (duplicates.length) {
+        parts.push(`Дублей слоёв: ${duplicates.length} · ${duplicates.join(', ')}`);
+      }
+      box.textContent = parts.join(' · ');
+      box.classList.add('bad');
+    } else {
+      box.textContent = `Устаревших значений в блоке памяти: 0 · дублей: 0 · `
+        + `актуальных фактов: ${current}`;
+      box.classList.add('ok');
+    }
+  } catch (e) {
+    box.textContent = 'Ошибка проверки: ' + e.message;
+    box.classList.add('bad');
   }
 }
 
@@ -810,6 +971,12 @@ async function sendMessage() {
             live.time.textContent = formatMessageTime(new Date().toISOString());
             finishActivity(true);
             appendTrace('error', 'Ошибка: ' + errorText);
+          } else if (kind === 'memory_changed') {
+            const label = MEMORY_ACTION_LABELS[payload.action] || payload.action || '';
+            const change = payload.oldValue
+              ? `${payload.oldValue} → ${payload.newValue || ''}`
+              : `${payload.newValue || ''}`;
+            appendTrace('memory', `Память · ${payload.key}: ${change} (${label})`);
           } else if (kind === 'invariant_blocked') {
             const titles = (payload.titles || []).join(', ');
             appendTrace('invariant', `Инвариант нарушен: ${titles || '—'}`);
@@ -984,6 +1151,7 @@ if ($('task-mode')) $('task-mode').addEventListener('change', async () => {
       sessionId: state.current.id, enabled: $('task-mode').checked
     })});
     renderTask(task);
+    await loadMemory();
     showTaskMessage(task.enabled ? 'Режим задачи включён' : 'Режим задачи выключен', 'ok');
   } catch (e) {
     $('task-mode').checked = !$('task-mode').checked;
@@ -1000,7 +1168,13 @@ if ($('task-next')) $('task-next').addEventListener('click', async () => {
       method:'POST', body: JSON.stringify({sessionId: state.current.id})
     });
     renderTask(task);
-    showTaskMessage('Переход выполнен: этап ' + task.stage, 'ok');
+    await loadMemory();
+    if (task.stage === 'DONE') {
+      showTaskMessage('Задача завершена: рабочая память очищена, '
+        + 'долговременная сохранена', 'ok');
+    } else {
+      showTaskMessage('Переход выполнен: этап ' + task.stage, 'ok');
+    }
   } catch (e) {
     showTaskMessage('Переход отклонён: ' + e.message, 'error');
   }
@@ -1052,6 +1226,23 @@ $('profile-test').addEventListener('click', () => {
 });
 
 $('memory-refresh').addEventListener('click', () => loadMemory());
+if ($('memory-prompt-check')) {
+  $('memory-prompt-check').addEventListener('click', () => checkMemoryPrompt());
+}
+if ($('memory-changes-open')) {
+  $('memory-changes-open').addEventListener('click', () => openMemoryChanges());
+}
+if ($('memory-changes-close')) {
+  $('memory-changes-close').addEventListener('click',
+    () => $('memory-changes-modal').classList.add('hidden'));
+}
+if ($('memory-changes-modal')) {
+  $('memory-changes-modal').addEventListener('click', (event) => {
+    if (event.target === $('memory-changes-modal')) {
+      $('memory-changes-modal').classList.add('hidden');
+    }
+  });
+}
 
 $('memory-add').addEventListener('click', async () => {
   if (!state.current) return;
@@ -1112,7 +1303,10 @@ if ($('invariants-modal')) {
   });
 }
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') $('invariants-modal')?.classList.add('hidden');
+  if (event.key === 'Escape') {
+    $('invariants-modal')?.classList.add('hidden');
+    $('memory-changes-modal')?.classList.add('hidden');
+  }
 });
 
 $('new-session').addEventListener('click', () => createSession().catch(console.error));

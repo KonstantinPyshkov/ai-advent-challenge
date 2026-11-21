@@ -17,8 +17,11 @@ import ru.pyshkov.huginn.agent.model.OllamaModelPort;
 import ru.pyshkov.huginn.agent.runtime.DefaultAgentRuntime;
 import ru.pyshkov.huginn.agent.runtime.FactsService;
 import ru.pyshkov.huginn.agent.runtime.InvariantService;
+import ru.pyshkov.huginn.agent.runtime.MemoryPolicy;
+import ru.pyshkov.huginn.agent.runtime.MemoryPolicyLoader;
 import ru.pyshkov.huginn.agent.runtime.MemoryService;
 import ru.pyshkov.huginn.agent.runtime.ProfileService;
+import ru.pyshkov.huginn.agent.runtime.TaskLifecycleListener;
 import ru.pyshkov.huginn.agent.runtime.TaskService;
 import ru.pyshkov.huginn.agent.runtime.SummaryService;
 import ru.pyshkov.huginn.agent.tool.CalculatorTool;
@@ -37,6 +40,7 @@ import ru.pyshkov.huginn.core.InvariantStore;
 import ru.pyshkov.huginn.core.ModelPort;
 import ru.pyshkov.huginn.core.TaskStore;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -117,8 +121,15 @@ public class HuginnApplication {
     }
 
     @Bean
-    MemoryService memoryService(ru.pyshkov.huginn.core.MemoryStore store) {
-        return new MemoryService(store);
+    MemoryPolicy memoryPolicy(
+            @Value("${huginn.memory-policy-path:./config/memory-policy.json}") String path) {
+        return MemoryPolicyLoader.load(Path.of(path));
+    }
+
+    @Bean
+    MemoryService memoryService(ru.pyshkov.huginn.core.MemoryStore store,
+                                MemoryPolicy policy) {
+        return new MemoryService(store, policy, java.time.Clock.systemDefaultZone());
     }
 
     @Bean
@@ -138,8 +149,18 @@ public class HuginnApplication {
     }
 
     @Bean
-    TaskService taskService(TaskStore store) {
-        return new TaskService(store);
+    TaskService taskService(TaskStore store, MemoryService memory) {
+        return new TaskService(store, new TaskLifecycleListener() {
+            @Override
+            public void started(String sessionId) {
+                memory.taskStarted(sessionId);
+            }
+
+            @Override
+            public void completed(String sessionId) {
+                memory.taskCompleted(sessionId);
+            }
+        });
     }
 
     @Bean
@@ -179,8 +200,8 @@ public class HuginnApplication {
     }
 
     @Bean
-    FactsService factsService(ModelPort model) {
-        return new FactsService(model);
+    FactsService factsService(ModelPort model, MemoryPolicy policy) {
+        return new FactsService(model, policy);
     }
 
     @Bean

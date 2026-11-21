@@ -724,3 +724,75 @@ textarea.task-input { resize: vertical; min-height: 46px; }
   color: var(--text);
   font-weight: 600;
 }
+
+/* Day 15 memory: rules, facts, journal, prompt check, cleanup */
+.memory-rules {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+.memory-facts { display: flex; flex-direction: column; gap: 5px; }
+.memory-group {
+  color: var(--muted);
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: .09em;
+  margin-top: 3px;
+}
+.memory-fact {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel-2);
+  padding: 6px 7px;
+}
+.memory-fact-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11px;
+}
+.memory-key { font-weight: 650; overflow-wrap: anywhere; }
+.memory-time { color: var(--muted); font-size: 10px; margin-left: auto; white-space: nowrap; }
+.memory-kind {
+  color: var(--accent-2);
+  font-size: 8px;
+  text-transform: uppercase;
+  letter-spacing: .07em;
+  white-space: nowrap;
+}
+.memory-value { font-size: 11px; margin-top: 3px; overflow-wrap: anywhere; }
+.memory-list { margin: 3px 0 0 14px; padding: 0; }
+.memory-list li { font-size: 11px; margin: 2px 0; overflow-wrap: anywhere; }
+.memory-cleanup {
+  color: var(--muted);
+  font-size: 10px;
+  margin-top: 7px;
+  overflow-wrap: anywhere;
+}
+.memory-cleanup.ok { color: var(--accent-2); }
+.memory-prompt-result {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px;
+  margin-top: 6px;
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+.memory-prompt-result.ok { border-color: var(--accent-2); color: var(--accent-2); }
+.memory-prompt-result.bad { border-color: var(--danger); color: var(--danger); }
+.memory-manual {
+  margin-top: 9px;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+.memory-manual > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 11px;
+  list-style: none;
+}
+.memory-manual > summary::-webkit-details-marker { display: none; }
+.memory-manual[open] > summary { margin-bottom: 6px; }
+.trace-memory .trace-text { color: #9fd6ff; }

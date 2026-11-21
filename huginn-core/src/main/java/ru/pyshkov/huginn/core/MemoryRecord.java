@@ -7,8 +7,10 @@ public record MemoryRecord(
         MemoryLayer layer,
         String scopeId,
         String key,
+        MemoryKind kind,
         String value,
         String source,
+        Instant recordedAt,
         Instant createdAt,
         Instant updatedAt
 ) {

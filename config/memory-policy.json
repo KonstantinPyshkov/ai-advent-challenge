@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "defaultKind": "SINGLE",
+  "facts": [
+    {
+      "key": "срок",
+      "title": "Срок",
+      "kind": "SINGLE",
+      "aliases": ["дедлайн", "срок сдачи", "дата сдачи", "deadline"]
+    },
+    {
+      "key": "статус",
+      "title": "Статус",
+      "kind": "SINGLE",
+      "aliases": ["состояние", "status"]
+    },
+    {
+      "key": "версия",
+      "title": "Версия",
+      "kind": "SINGLE",
+      "aliases": ["version"]
+    },
+    {
+      "key": "бюджет",
+      "title": "Бюджет",
+      "kind": "SINGLE",
+      "aliases": ["budget", "бюджет проекта"]
+    },
+    {
+      "key": "подход",
+      "title": "Подход",
+      "kind": "SINGLE",
+      "aliases": ["выбранный подход", "approach"]
+    },
+    {
+      "key": "требование",
+      "title": "Требование",
+      "kind": "SINGLE",
+      "aliases": ["требования", "requirement"]
+    },
+    {
+      "key": "проект",
+      "title": "Проект",
+      "kind": "SINGLE",
+      "aliases": ["project", "название проекта"]
+    },
+    {
+      "key": "цель",
+      "title": "Цель",
+      "kind": "SINGLE",
+      "aliases": ["задача", "goal", "цель проекта"]
+    },
+    {
+      "key": "принятые решения",
+      "title": "Принятые решения",
+      "kind": "LIST",
+      "aliases": ["решения", "решение", "принятое решение", "решили"]
+    },
+    {
+      "key": "рабочая заметка",
+      "title": "Рабочая заметка",
+      "kind": "EPHEMERAL",
+      "aliases": ["заметка", "черновик", "todo", "рабочая память"]
+    }
+  ]
+}

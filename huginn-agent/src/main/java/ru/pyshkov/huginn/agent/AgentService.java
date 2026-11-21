@@ -52,9 +52,11 @@ public final class AgentService {
                     session.summaryThrough(), session.limits(), session.createdAt(), session.updatedAt());
         }
         profiles.observe(content);
-        session = facts.update(session, content, events);
+        FactsService.FactsUpdate extracted = facts.update(session, content, events);
+        session = extracted.session();
         if ("memory".equals(session.strategy())) {
-            memory.migrateFacts(session);
+            memory.applyExtracted(session.id(), extracted.extracted(),
+                    extracted.recordedAt(), events);
         }
         AgentTurnResult result = runtime.run(session, content, events);
         AgentSession updated = summaries.update(result.session(), events);

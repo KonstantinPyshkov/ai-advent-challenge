@@ -130,6 +130,13 @@ public class ChatController {
                     data.put("titles", blocked.titles());
                     data.put("count", blocked.count());
                 }
+                case AgentEvent.MemoryChanged changed -> {
+                    name = "memory_changed";
+                    data.put("key", changed.key());
+                    data.put("action", changed.action());
+                    data.put("oldValue", changed.oldValue());
+                    data.put("newValue", changed.newValue());
+                }
                 case AgentEvent.TurnFinished finished -> {
                     name = "final";
                     data.put("content", finished.content());

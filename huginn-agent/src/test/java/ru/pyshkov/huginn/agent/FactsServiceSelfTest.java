@@ -27,11 +27,13 @@ public final class FactsServiceSelfTest {
                 Instant.now(), Instant.now());
         FactsService service = new FactsService(new FakeModel());
         List<AgentEvent> events = new ArrayList<>();
-        AgentSession updated = service.update(
+        FactsService.FactsUpdate result = service.update(
                 session, "Проект Huginn, бюджет 300000 рублей, дедлайн 20 ноября.", events::add);
 
-        require("Huginn".equals(updated.facts().get("проект")), "project missing");
-        require("300000 рублей".equals(updated.facts().get("бюджет")), "budget missing");
+        require("Huginn".equals(result.session().facts().get("проект")), "project missing");
+        require("300000 рублей".equals(result.session().facts().get("бюджет")),
+                "budget missing");
+        require(result.extracted().containsKey("проект"), "extracted project missing");
         require(events.stream().anyMatch(e -> e instanceof AgentEvent.FactsUpdated),
                 "facts event missing");
         System.out.println("FactsServiceSelfTest OK");

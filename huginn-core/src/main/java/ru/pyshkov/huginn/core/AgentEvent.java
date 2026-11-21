@@ -14,6 +14,7 @@ public sealed interface AgentEvent permits
         AgentEvent.FactsWarning,
         AgentEvent.AuxiliaryUsage,
         AgentEvent.InvariantBlocked,
+        AgentEvent.MemoryChanged,
         AgentEvent.TurnFinished,
         AgentEvent.AgentError {
 
@@ -55,6 +56,11 @@ public sealed interface AgentEvent permits
 
     /** Ответ заменён отказом: перечислены названия нарушенных инвариантов. */
     record InvariantBlocked(java.util.List<String> titles, int count) implements AgentEvent {
+    }
+
+    /** Факт памяти создан, заменён, добавлен или отклонён как устаревший. */
+    record MemoryChanged(String key, String action, String oldValue, String newValue)
+            implements AgentEvent {
     }
 
     record TurnFinished(String content) implements AgentEvent {

@@ -22,19 +22,22 @@ public final class MemoryServiceSelfTest {
             MemoryService memory = new MemoryService(store);
             AgentSession session = new AgentSession(
                     "s1", "test", Mode.LOCAL, "fake", "memory",
-                    List.of(), Map.of("бюджет", "300000"), null, 0,
+                    List.of(), Map.of(), null, 0,
                     AgentLimits.defaults(), Instant.now(), Instant.now());
 
-            memory.migrateFacts(session);
-            memory.put(MemoryLayer.WORKING, "s1", "цель", "пилот", "manual");
+            memory.putManual("s1", "бюджет", "300000", "manual",
+                    MemoryLayer.LONG_TERM, null);
+            memory.putManual("s1", "рабочая заметка", "пилот", "manual",
+                    MemoryLayer.WORKING, null);
 
             require(store.list(MemoryLayer.LONG_TERM, MemoryService.USER_SCOPE).size() == 1,
-                    "facts migration");
+                    "long-term record");
             require(store.list(MemoryLayer.WORKING, "s1").size() == 1,
                     "working record");
             require(memory.block(session).contains("пилот"), "context block");
+            require(memory.block(session).contains("300000"), "long-term in block");
 
-            store.clear(MemoryLayer.WORKING, "s1");
+            memory.clear(MemoryLayer.WORKING, "s1");
             require(store.list(MemoryLayer.WORKING, "s1").isEmpty(), "working clear");
             require(store.list(MemoryLayer.LONG_TERM, MemoryService.USER_SCOPE).size() == 1,
                     "long-term kept");
