@@ -124,6 +124,18 @@ public final class SqliteTaskStore implements TaskStore {
         }
     }
 
+    @Override
+    public synchronized void delete(String sessionId) {
+        try (Connection c = open();
+             PreparedStatement ps = c.prepareStatement(
+                     "DELETE FROM task_states WHERE session_id = ?")) {
+            ps.setString(1, sessionId);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw new IllegalStateException("Не удалось удалить состояние задачи " + sessionId, e);
+        }
+    }
+
     private TaskState read(ResultSet rs) throws SQLException {
         return new TaskState(
                 rs.getString("session_id"),

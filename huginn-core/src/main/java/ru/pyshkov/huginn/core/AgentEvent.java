@@ -13,6 +13,7 @@ public sealed interface AgentEvent permits
         AgentEvent.FactsUpdated,
         AgentEvent.FactsWarning,
         AgentEvent.AuxiliaryUsage,
+        AgentEvent.InvariantBlocked,
         AgentEvent.TurnFinished,
         AgentEvent.AgentError {
 
@@ -50,6 +51,10 @@ public sealed interface AgentEvent permits
     }
 
     record AuxiliaryUsage(String purpose, Usage usage) implements AgentEvent {
+    }
+
+    /** Ответ заменён отказом: перечислены названия нарушенных инвариантов. */
+    record InvariantBlocked(java.util.List<String> titles, int count) implements AgentEvent {
     }
 
     record TurnFinished(String content) implements AgentEvent {

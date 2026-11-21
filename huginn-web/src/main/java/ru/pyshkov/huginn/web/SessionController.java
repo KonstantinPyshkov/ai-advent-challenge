@@ -10,13 +10,17 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import ru.pyshkov.huginn.agent.runtime.InvariantService;
 import ru.pyshkov.huginn.core.AgentLimits;
 import ru.pyshkov.huginn.core.AgentSettings;
 import ru.pyshkov.huginn.core.AgentSession;
 import ru.pyshkov.huginn.core.ConversationStore;
+import ru.pyshkov.huginn.core.MemoryLayer;
+import ru.pyshkov.huginn.core.MemoryStore;
 import ru.pyshkov.huginn.core.Mode;
 import ru.pyshkov.huginn.core.ModelPort;
 import ru.pyshkov.huginn.core.SessionSummary;
+import ru.pyshkov.huginn.core.TaskStore;
 
 import java.time.Instant;
 import java.time.ZoneId;
@@ -35,11 +39,19 @@ public class SessionController {
     private final ConversationStore store;
     private final AgentSettings settings;
     private final ModelPort model;
+    private final TaskStore tasks;
+    private final MemoryStore memory;
+    private final InvariantService invariants;
 
-    public SessionController(ConversationStore store, AgentSettings settings, ModelPort model) {
+    public SessionController(ConversationStore store, AgentSettings settings, ModelPort model,
+                             TaskStore tasks, MemoryStore memory,
+                             InvariantService invariants) {
         this.store = store;
         this.settings = settings;
         this.model = model;
+        this.tasks = tasks;
+        this.memory = memory;
+        this.invariants = invariants;
     }
 
     @GetMapping("/health")
@@ -83,7 +95,20 @@ public class SessionController {
                 now,
                 now
         );
-        return store.create(session);
+        return created(session);
+    }
+
+    private AgentSession created(AgentSession session) {
+        AgentSession saved = store.create(session);
+        try {
+            invariants.ensureSessionFile(saved.id());
+        } catch (RuntimeException e) {
+            // Политика не должна блокировать создание чата: без файла правило
+            // просто не добавится, а ошибку видно в логе.
+            System.err.println("Не удалось создать локальный файл инвариантов: "
+                    + e.getMessage());
+        }
+        return saved;
     }
 
     @GetMapping("/sessions/{id}")
@@ -160,13 +185,17 @@ public class SessionController {
                     source.strategy(), copied, source.facts(), source.summary(),
                     Math.min(source.summaryThrough(), checkpoint + 1),
                     source.limits(), now, now);
-            return ResponseEntity.ok(store.create(child));
+            return ResponseEntity.ok(created(child));
         }).orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).build());
     }
 
     @DeleteMapping("/sessions/{id}")
     public ResponseEntity<Void> delete(@PathVariable("id") String id) {
+        // Удаляем всё, что привязано к чату: состояние задачи и рабочую память.
+        tasks.delete(id);
+        memory.clear(MemoryLayer.WORKING, id);
         store.delete(id);
+        invariants.onSessionDeleted(id);
         return ResponseEntity.noContent().build();
     }
 

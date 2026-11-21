@@ -125,6 +125,11 @@ public class ChatController {
                     data.put("durationMs", usage.usage().durationMs());
                     data.put("tokensPerSecond", usage.usage().tokensPerSecond());
                 }
+                case AgentEvent.InvariantBlocked blocked -> {
+                    name = "invariant_blocked";
+                    data.put("titles", blocked.titles());
+                    data.put("count", blocked.count());
+                }
                 case AgentEvent.TurnFinished finished -> {
                     name = "final";
                     data.put("content", finished.content());

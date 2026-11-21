@@ -10,4 +10,6 @@ public interface TaskStore {
     TaskState save(TaskState state);
 
     List<TaskState> list();
+
+    void delete(String sessionId);
 }

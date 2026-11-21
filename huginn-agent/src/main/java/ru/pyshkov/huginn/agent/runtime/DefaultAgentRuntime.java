@@ -53,9 +53,12 @@ public final class DefaultAgentRuntime implements AgentRuntime {
             """;
 
     private static final String SHORT_ANSWER_CLAUSE = """
-            Отвечай кратко: 1–3 предложения, без вступлений, без пересказа
-            состояния задачи и без длинных списков, если пользователь не
-            попросил подробнее.
+            Формат ответа обязателен: 1–2 коротких предложения, не более 280
+            символов. Без заголовков, без Markdown, без списков, таблиц и
+            блоков кода. Не повторяй вопрос и не пересказывай правила и
+            состояние задачи. При отказе назови причину одной фразой и предложи
+            альтернативу. Если пользователь явно просит подробный разбор, можно
+            до 5 предложений, но без заголовков и длинных перечислений.
             """;
 
     /**
@@ -77,6 +80,8 @@ public final class DefaultAgentRuntime implements AgentRuntime {
     private final MemoryService memory;
     private final ProfileService profile;
     private final TaskService tasks;
+    private final InvariantService invariants;
+    private final int maxAnswerChars;
 
     public DefaultAgentRuntime(ModelPort model, ToolRegistry tools) {
         this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT,
@@ -134,6 +139,22 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                                String systemPrompt, AgentSettings settings,
                                MemoryService memory, ProfileService profile,
                                TaskService tasks) {
+        this(model, tools, clock, systemPrompt, settings, memory, profile, tasks, null);
+    }
+
+    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
+                               String systemPrompt, AgentSettings settings,
+                               MemoryService memory, ProfileService profile,
+                               TaskService tasks, InvariantService invariants) {
+        this(model, tools, clock, systemPrompt, settings, memory, profile, tasks,
+                invariants, 0);
+    }
+
+    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
+                               String systemPrompt, AgentSettings settings,
+                               MemoryService memory, ProfileService profile,
+                               TaskService tasks, InvariantService invariants,
+                               int maxAnswerChars) {
         this.model = model;
         this.tools = tools;
         this.clock = clock;
@@ -142,6 +163,8 @@ public final class DefaultAgentRuntime implements AgentRuntime {
         this.memory = memory;
         this.profile = profile;
         this.tasks = tasks;
+        this.invariants = invariants;
+        this.maxAnswerChars = Math.max(0, maxAnswerChars);
     }
 
     @Override
@@ -209,6 +232,14 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                         "task", Role.SYSTEM, tasks.block(session.id()), List.of(), null, null,
                         null, Instant.now(clock)));
             }
+            if (invariants != null) {
+                String block = invariants.contextBlock(session.id());
+                if (!block.isBlank()) {
+                    context.add(new AgentMessage(
+                            "invariants", Role.SYSTEM, block, List.of(), null, null,
+                            null, Instant.now(clock)));
+                }
+            }
 
             int limit = model.descriptor().contextLimit() == null
                     ? 0 : model.descriptor().contextLimit();
@@ -243,9 +274,28 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                     events.accept(new AgentEvent.AgentError(message));
                     throw new IllegalStateException(message);
                 }
-                events.accept(new AgentEvent.TurnFinished(assistant.content()));
+                String finalContent = assistant.content();
+                boolean blocked = false;
+                if (invariants != null) {
+                    GuardResult guard = invariants.guard(session.id(), finalContent);
+                    if (guard.blocked()) {
+                        finalContent = guard.content();
+                        blocked = true;
+                        events.accept(new AgentEvent.InvariantBlocked(
+                                guard.titles(), guard.count()));
+                    }
+                }
+                if (!blocked) {
+                    finalContent = brief(finalContent);
+                }
+                if (!finalContent.equals(assistant.content())) {
+                    messages.set(messages.size() - 1, new AgentMessage(
+                            assistant.id(), Role.ASSISTANT, finalContent, List.of(),
+                            null, null, result.usage(), assistant.createdAt()));
+                }
+                events.accept(new AgentEvent.TurnFinished(finalContent));
                 AgentSession updated = updated(session, messages);
-                return new AgentTurnResult(updated, assistant.content(), total);
+                return new AgentTurnResult(updated, finalContent, total);
             }
 
             for (ToolCall call : result.toolCalls()) {
@@ -265,6 +315,40 @@ public final class DefaultAgentRuntime implements AgentRuntime {
 
         events.accept(new AgentEvent.AgentError("Превышен лимит шагов агента"));
         throw new IllegalStateException("Превышен лимит шагов агента");
+    }
+
+    /**
+     * Жёсткий предел длины для режима кратких ответов. Режется по границе
+     * предложения, чтобы не обрывать мысль посередине.
+     */
+    private String brief(String content) {
+        if (maxAnswerChars <= 0 || content == null) {
+            return content == null ? "" : content;
+        }
+        String text = stripMarkup(content.strip());
+        if (text.length() <= maxAnswerChars) {
+            return text;
+        }
+        int cut = Math.max(text.lastIndexOf(". ", maxAnswerChars),
+                text.lastIndexOf("! ", maxAnswerChars));
+        cut = Math.max(cut, text.lastIndexOf("? ", maxAnswerChars));
+        if (cut < maxAnswerChars / 2) {
+            return text.substring(0, maxAnswerChars).strip() + "…";
+        }
+        return text.substring(0, cut + 1).strip() + "…";
+    }
+
+    /**
+     * UI показывает ответ как текст, поэтому в коротком режиме убираем
+     * Markdown-заголовки, жирный шрифт и блоки кода: они занимают место,
+     * но не рендерятся.
+     */
+    private static String stripMarkup(String content) {
+        String text = content.replaceAll("(?s)```.*?```", " ");
+        text = text.replaceAll("(?m)^#{1,6}\\s*", "");
+        text = text.replace("**", "").replace("__", "");
+        text = text.replaceAll("\\s+", " ").strip();
+        return text.isBlank() ? content : text;
     }
 
     private ToolResult execute(ToolCall call, String sessionId, String lastUserMessage) {

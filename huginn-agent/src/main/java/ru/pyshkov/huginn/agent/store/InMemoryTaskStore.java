@@ -28,4 +28,9 @@ public final class InMemoryTaskStore implements TaskStore {
     public List<TaskState> list() {
         return new ArrayList<>(states.values());
     }
+
+    @Override
+    public void delete(String sessionId) {
+        states.remove(sessionId);
+    }
 }

@@ -21,4 +21,8 @@ java -cp "$CP" ru.pyshkov.huginn.agent.ProfileServiceSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.TaskServiceSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.TaskChatToolsSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.TaskPersistenceSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.InvariantServiceSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.runtime.InvariantGuardSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.InvariantRuntimeSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.InvariantLifecycleSelfTest
 echo "HUGINN_TESTS_OK"

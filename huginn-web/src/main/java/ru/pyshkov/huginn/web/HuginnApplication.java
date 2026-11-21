@@ -7,6 +7,7 @@ import org.springframework.context.annotation.Bean;
 import ru.pyshkov.huginn.agent.AgentService;
 import ru.pyshkov.huginn.agent.InMemoryConversationStore;
 import ru.pyshkov.huginn.agent.store.SqliteConversationStore;
+import ru.pyshkov.huginn.agent.store.SqliteInvariantStore;
 import ru.pyshkov.huginn.agent.store.SqliteMemoryStore;
 import ru.pyshkov.huginn.agent.store.SqliteProfileStore;
 import ru.pyshkov.huginn.agent.store.SqliteTaskStore;
@@ -15,6 +16,7 @@ import ru.pyshkov.huginn.agent.model.DeepSeekModelPort;
 import ru.pyshkov.huginn.agent.model.OllamaModelPort;
 import ru.pyshkov.huginn.agent.runtime.DefaultAgentRuntime;
 import ru.pyshkov.huginn.agent.runtime.FactsService;
+import ru.pyshkov.huginn.agent.runtime.InvariantService;
 import ru.pyshkov.huginn.agent.runtime.MemoryService;
 import ru.pyshkov.huginn.agent.runtime.ProfileService;
 import ru.pyshkov.huginn.agent.runtime.TaskService;
@@ -31,6 +33,7 @@ import ru.pyshkov.huginn.agent.tool.ToolRegistry;
 import ru.pyshkov.huginn.core.AgentRuntime;
 import ru.pyshkov.huginn.core.AgentSettings;
 import ru.pyshkov.huginn.core.ConversationStore;
+import ru.pyshkov.huginn.core.InvariantStore;
 import ru.pyshkov.huginn.core.ModelPort;
 import ru.pyshkov.huginn.core.TaskStore;
 
@@ -140,12 +143,28 @@ public class HuginnApplication {
     }
 
     @Bean
+    InvariantStore invariantStore(@Value("${huginn.db-path:./data/huginn.db}") String dbPath) {
+        return new SqliteInvariantStore(dbPath);
+    }
+
+    @Bean
+    InvariantService invariantService(
+            InvariantStore store,
+            @Value("${huginn.invariants-path:./config/invariants.json}") String invariantsPath,
+            @Value("${huginn.session-invariants-dir:./config/sessions}") String sessionsDir) {
+        return new InvariantService(invariantsPath, sessionsDir, store,
+                java.time.Clock.systemDefaultZone());
+    }
+
+    @Bean
     AgentRuntime agentRuntime(ModelPort model, ToolRegistry tools, AgentSettings settings,
                               MemoryService memory, ProfileService profile,
-                              TaskService tasks,
+                              TaskService tasks, InvariantService invariants,
+                              @Value("${huginn.max-answer-chars:500}") int maxAnswerChars,
                               @Value("${huginn.answer-style:short}") String answerStyle) {
         return new DefaultAgentRuntime(model, tools, java.time.Clock.systemDefaultZone(),
-                DefaultAgentRuntime.systemPrompt(answerStyle), settings, memory, profile, tasks);
+                DefaultAgentRuntime.systemPrompt(answerStyle), settings, memory, profile, tasks,
+                invariants, maxAnswerChars);
     }
 
     /** Уровень 1..5: 1–2 — low, 3 — medium, 4–5 — high. */

@@ -57,3 +57,7 @@ config/*.local.properties
 
 # Development-only defect logs (not part of the day deliverable)
 reports/**/defects.md
+
+# Per-chat invariants are runtime state, not project policy
+config/sessions/*.json
+!config/sessions/_default.json

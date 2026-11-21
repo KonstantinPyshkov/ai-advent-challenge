@@ -5,6 +5,7 @@ const state = {
   streaming: false,
   memory: null,
   task: null,
+  invariants: null,
   profiles: [],
   trace: [],
   stats: {
@@ -172,6 +173,135 @@ async function loadTask() {
     renderTask(task);
   } catch (e) {
     $('task-info').textContent = 'Ошибка задачи';
+  }
+}
+
+function showInvariantMessage(text, kind) {
+  const box = $('invariants-message');
+  if (!box) return;
+  box.textContent = text || '';
+  box.className = 'invariants-message' + (kind ? ' ' + kind : '');
+  if (!text) box.classList.add('hidden');
+}
+
+function renderInvariants(data) {
+  state.invariants = data || null;
+  const global = data?.global || {};
+  const session = data?.session || {};
+  $('invariants-version').textContent =
+    `глобальные ${global.count || 0} · в чате ${session.count || 0}`
+    + ` · v${global.version || 0}/${session.version || 0}`;
+  $('invariants-blocked').textContent = String(data?.blocked || 0);
+  const list = $('invariants-list');
+  const globalItems = global.invariants || [];
+  const sessionItems = session.invariants || [];
+  if (!globalItems.length && !sessionItems.length) {
+    list.innerHTML = '<div class="inspector-muted">Инвариантов нет — политика не задана.</div>';
+    return;
+  }
+  const part = (title, items) => {
+    if (!items.length) return '';
+    return `<div class="invariants-group-title">${escapeHtml(title)}</div>`
+      + items.map(item => `
+        <div class="invariant-item ${item.active ? '' : 'inactive'}"
+             title="${escapeHtml(item.rule || '')}">
+          <span>${escapeHtml(item.title)}
+            <div class="invariant-rule">${escapeHtml(item.category || '')}</div>
+          </span>
+        </div>`).join('');
+  };
+  list.innerHTML = part('Глобальные', globalItems) + part('В чате', sessionItems);
+}
+
+async function loadInvariants() {
+  const list = $('invariants-list');
+  if (!list) return;
+  const id = state.current?.id;
+  try {
+    const data = await api('/api/invariants'
+      + (id ? `?sessionId=${encodeURIComponent(id)}` : ''));
+    renderInvariants(data);
+  } catch (e) {
+    list.innerHTML = '<div class="inspector-muted">Не удалось загрузить инварианты</div>';
+  }
+}
+
+async function reloadInvariants() {
+  const button = $('invariants-reload');
+  if (!button) return;
+  button.disabled = true;
+  try {
+    const result = await api('/api/invariants/reload', {
+      method: 'POST',
+      body: JSON.stringify({ sessionId: state.current?.id || null })
+    });
+    await loadInvariants();
+    const version = state.invariants?.session?.version ?? result.session?.version ?? '—';
+    const changes = (result.changes || []).length;
+    showInvariantMessage(changes
+      ? `Версия ${version} применена · изменений: ${changes}`
+      : `Версия ${version} применена · без изменений`, 'ok');
+    appendTrace('invariant', `Инварианты перечитаны · версия ${version}`);
+  } catch (e) {
+    showInvariantMessage('Ошибка перечитывания: ' + e.message, 'error');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function historyValue(value) {
+  if (!value) return '—';
+  try {
+    const parsed = JSON.parse(value);
+    if (parsed && typeof parsed === 'object') {
+      const parts = [];
+      if (parsed.title) parts.push(parsed.title);
+      if (parsed.rule) parts.push(parsed.rule);
+      if (Array.isArray(parsed.terms) && parsed.terms.length) {
+        parts.push('terms: ' + parsed.terms.join(', '));
+      }
+      if (parsed.maxAmount != null) parts.push('max: ' + parsed.maxAmount);
+      if (parsed.active === false) parts.push('active: false');
+      return parts.join(' · ') || parsed.id || value;
+    }
+    return String(parsed);
+  } catch (e) {
+    return value;
+  }
+}
+
+function historyScope(change) {
+  return change.scope === 'GLOBAL' ? 'global' : 'чат';
+}
+
+async function openInvariantHistory() {
+  const modal = $('invariants-modal');
+  const body = $('invariants-history-body');
+  if (!modal || !body) return;
+  modal.classList.remove('hidden');
+  body.innerHTML = '<div class="inspector-muted">Загрузка…</div>';
+  const id = state.current?.id;
+  try {
+    const data = await api('/api/invariants/history'
+      + (id ? `?sessionId=${encodeURIComponent(id)}&limit=100` : '?limit=100'));
+    const changes = data.changes || [];
+    if (!changes.length) {
+      body.innerHTML = '<div class="inspector-muted">Изменений пока нет.</div>';
+      return;
+    }
+    body.innerHTML = `<table class="history-table">
+      <thead><tr><th>Время</th><th>Инвариант</th><th>Было</th><th>Стало</th><th>Причина</th></tr></thead>
+      <tbody>${changes.map(change => `<tr>
+        <td>${escapeHtml(formatMessageTime(change.changedAt))}</td>
+        <td>${escapeHtml(change.invariantId || '—')}<br>
+          <span class="history-action">${escapeHtml(historyScope(change))} · ${escapeHtml(change.action)}</span>
+        </td>
+        <td class="history-json">${escapeHtml(historyValue(change.oldJson))}</td>
+        <td class="history-json">${escapeHtml(historyValue(change.newJson))}</td>
+        <td>${escapeHtml(change.reason || '—')}</td>
+      </tr>`).join('')}</tbody></table>`;
+  } catch (e) {
+    body.innerHTML = `<div class="invariants-message error">Не удалось загрузить историю: ${escapeHtml(e.message)}</div>`;
   }
 }
 
@@ -359,6 +489,7 @@ async function openSession(id) {
   renderMessages();
   await loadMemory();
   await loadTask();
+  await loadInvariants();
   await loadStats(state.current.id);
   updateStats();
 }
@@ -679,6 +810,11 @@ async function sendMessage() {
             live.time.textContent = formatMessageTime(new Date().toISOString());
             finishActivity(true);
             appendTrace('error', 'Ошибка: ' + errorText);
+          } else if (kind === 'invariant_blocked') {
+            const titles = (payload.titles || []).join(', ');
+            appendTrace('invariant', `Инвариант нарушен: ${titles || '—'}`);
+            showInvariantMessage(
+              `Ответ заменён отказом: ${titles || 'нарушен инвариант'}`, 'error');
           } else if (kind === 'turn_started') {
             state.stats.turns += 1;
             $('context-warning').classList.add('hidden');
@@ -706,6 +842,7 @@ async function sendMessage() {
     await loadProfiles();
     await loadMemory();
     await loadTask();
+    await loadInvariants();
     await loadStats(state.current?.id);
     scrollBottom();
   }
@@ -955,6 +1092,27 @@ document.querySelectorAll('[data-memory-clear]').forEach(button => {
       window.alert('Не удалось очистить память: ' + e.message);
     }
   });
+});
+
+if ($('invariants-reload')) {
+  $('invariants-reload').addEventListener('click', () => reloadInvariants());
+}
+if ($('invariants-history')) {
+  $('invariants-history').addEventListener('click', () => openInvariantHistory());
+}
+if ($('invariants-modal-close')) {
+  $('invariants-modal-close').addEventListener('click',
+    () => $('invariants-modal').classList.add('hidden'));
+}
+if ($('invariants-modal')) {
+  $('invariants-modal').addEventListener('click', (event) => {
+    if (event.target === $('invariants-modal')) {
+      $('invariants-modal').classList.add('hidden');
+    }
+  });
+}
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') $('invariants-modal')?.classList.add('hidden');
 });
 
 $('new-session').addEventListener('click', () => createSession().catch(console.error));

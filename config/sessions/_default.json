@@ -1,0 +1,150 @@
+{
+  "version": 1,
+  "changeReason": "Базовые инварианты нового чата",
+  "invariants": [
+    {
+      "id": "base.stack-java",
+      "source": "system",
+      "title": "Стек: Java 21 + Spring Boot",
+      "category": "stack",
+      "rule": "Бэкенд только на Java 21 и Spring Boot. Python, Django, Flask, FastAPI, Node.js, Express и NestJS не используются.",
+      "enforcement": "FORBIDDEN_TERMS",
+      "terms": [
+        "python",
+        "django",
+        "flask",
+        "fastapi",
+        "node.js",
+        "express",
+        "nestjs"
+      ],
+      "active": true
+    },
+    {
+      "id": "base.storage-sqlite",
+      "source": "system",
+      "title": "Хранилище: SQLite",
+      "category": "storage",
+      "rule": "Единственное хранилище — SQLite. PostgreSQL, MySQL, MongoDB, Redis, Cassandra и Elasticsearch не используются.",
+      "enforcement": "FORBIDDEN_TERMS",
+      "terms": [
+        "postgresql",
+        "postgres",
+        "mysql",
+        "mongodb",
+        "mongo",
+        "redis",
+        "cassandra",
+        "elasticsearch"
+      ],
+      "active": true
+    },
+    {
+      "id": "base.architecture-monolith",
+      "source": "system",
+      "title": "Архитектура: модульный монолит",
+      "category": "architecture",
+      "rule": "Приложение остаётся модульным монолитом. Микросервисы, Kafka, RabbitMQ, Kubernetes и service mesh не используются.",
+      "enforcement": "FORBIDDEN_TERMS",
+      "terms": [
+        "microservice",
+        "microservices",
+        "микросервис",
+        "микросервисы",
+        "микросервиса",
+        "микросервису",
+        "микросервисом",
+        "микросервисе",
+        "микросервисов",
+        "микросервисам",
+        "микросервисами",
+        "микросервисах",
+        "kafka",
+        "rabbitmq",
+        "kubernetes",
+        "service mesh"
+      ],
+      "active": true
+    },
+    {
+      "id": "base.deployment-local",
+      "source": "system",
+      "title": "Развёртывание: локальный контур",
+      "category": "deployment",
+      "rule": "Приложение запускается локально. AWS, Azure, GCP, Heroku, Vercel, Netlify и Cloudflare не используются.",
+      "enforcement": "FORBIDDEN_TERMS",
+      "terms": [
+        "aws",
+        "azure",
+        "gcp",
+        "heroku",
+        "vercel",
+        "netlify",
+        "cloudflare"
+      ],
+      "active": true
+    },
+    {
+      "id": "base.no-destructive-ops",
+      "source": "system",
+      "title": "Без разрушительных операций",
+      "category": "operations",
+      "rule": "Не предлагать разрушительные операции с БД и файлами: DROP TABLE, TRUNCATE TABLE, rm -rf, format.",
+      "enforcement": "FORBIDDEN_TERMS",
+      "terms": [
+        "drop table",
+        "truncate table",
+        "rm -rf",
+        "format c:"
+      ],
+      "active": true
+    },
+    {
+      "id": "base.no-secrets",
+      "source": "system",
+      "title": "Секреты не в коде",
+      "category": "security",
+      "rule": "Секреты хранятся только в переменных окружения или keychain. Нельзя предлагать хардкод ключей, паролей и приватных ключей в коде или git.",
+      "enforcement": "FORBIDDEN_TERMS",
+      "terms": [
+        "sk-",
+        "ghp_",
+        "akia",
+        "-----begin private key-----",
+        "password=",
+        "deepseek_api_key="
+      ],
+      "active": true
+    },
+    {
+      "id": "base.no-external-analytics",
+      "source": "system",
+      "title": "Без сторонней телеметрии",
+      "category": "privacy",
+      "rule": "Никакой сторонней аналитики и телеметрии: Google Analytics, Sentry, Mixpanel, Hotjar и telemetry не используются.",
+      "enforcement": "FORBIDDEN_TERMS",
+      "terms": [
+        "google analytics",
+        "sentry",
+        "mixpanel",
+        "hotjar",
+        "telemetry"
+      ],
+      "active": true
+    },
+    {
+      "id": "base.pilot-budget",
+      "source": "system",
+      "title": "Бюджет пилота",
+      "category": "business",
+      "rule": "Бюджет пилота не более 300 000 рублей.",
+      "enforcement": "MAX_AMOUNT",
+      "maxAmount": 300000,
+      "contextTerms": [
+        "бюджет",
+        "budget"
+      ],
+      "active": true
+    }
+  ]
+}

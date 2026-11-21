@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Huginn</title>
-  <link rel="stylesheet" href="/styles.css?v=day28">
+  <link rel="stylesheet" href="/styles.css?v=day14-invariants">
 </head>
 <body>
 <div class="app">
@@ -121,6 +121,19 @@
     </div>
 
     <details class="inspector-section" open>
+      <summary class="section-label">Инварианты · <span id="invariants-version">—</span></summary>
+      <div id="invariants-list" class="invariants-list">
+        <div class="inspector-muted">Проверка политики…</div>
+      </div>
+      <div class="invariants-blocked">Заблокировано: <span id="invariants-blocked">0</span></div>
+      <div class="invariants-actions">
+        <button id="invariants-reload" class="invariants-button" type="button">Перечитать инварианты</button>
+        <button id="invariants-history" class="invariants-button" type="button">История</button>
+      </div>
+      <div id="invariants-message" class="invariants-message hidden"></div>
+    </details>
+
+    <details class="inspector-section" open>
       <summary class="section-label">Модель</summary>
       <div id="inspector-model" class="inspector-value">—</div>
       <div id="inspector-mode" class="inspector-muted">—</div>
@@ -194,6 +207,18 @@
     </details>
   </aside>
 </div>
-<script src="/app.js?v=day32"></script>
+
+<div id="invariants-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="invariants-modal-title">
+  <div class="modal-card">
+    <div class="modal-head">
+      <span id="invariants-modal-title">История инвариантов</span>
+      <button id="invariants-modal-close" class="modal-close" type="button" aria-label="Закрыть">×</button>
+    </div>
+    <div id="invariants-history-body" class="modal-body">
+      <div class="inspector-muted">Загрузка…</div>
+    </div>
+  </div>
+</div>
+<script src="/app.js?v=day14-invariants"></script>
 </body>
 </html>
