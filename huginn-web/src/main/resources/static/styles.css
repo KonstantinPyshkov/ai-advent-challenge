@@ -519,3 +519,66 @@ button, input { font: inherit; }
 }
 .memory-actions button:hover,
 .memory-form button:hover { border-color: var(--accent); }
+
+/* Sidebar collapse */
+.chat-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sidebar-toggle {
+  width: 32px; height: 32px; padding: 0;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel-2); color: var(--text);
+  cursor: pointer; font-size: 15px; line-height: 1;
+}
+.sidebar-toggle:hover { border-color: var(--accent); }
+.app.sidebar-collapsed { grid-template-columns: minmax(0, 1fr) 300px; }
+.app.sidebar-collapsed > .sidebar { display: none; }
+
+/* Inspector accordion */
+details.inspector-section { padding: 0; border-bottom: 1px solid var(--line); }
+details.inspector-section > summary.section-label {
+  list-style: none; cursor: pointer; margin: 0;
+  padding: 13px 0 10px; display: flex; align-items: center;
+}
+details.inspector-section > summary.section-label::-webkit-details-marker { display: none; }
+details.inspector-section > summary.section-label::after {
+  content: "+"; margin-left: auto; color: var(--muted); font-size: 14px;
+}
+details.inspector-section[open] > summary.section-label::after { content: "−"; }
+details.inspector-section[open] > summary.section-label { margin-bottom: 4px; }
+details.inspector-section > *:not(summary) { margin-bottom: 12px; }
+details.inspector-section.grow[open] { display: flex; flex-direction: column; }
+
+/* Profile panel */
+.field-label {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  margin: 8px 0 4px;
+}
+.profile-input,
+#profile-constraints,
+#profile-preferences {
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+#profile-constraints,
+#profile-preferences { resize: vertical; min-height: 42px; }
+.profile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.profile-save {
+  width: 100%; margin-top: 9px; padding: 8px;
+  border: 0; border-radius: 8px; background: var(--accent);
+  color: #0b0e13; font-weight: 650; cursor: pointer;
+}
+.profile-test {
+  width: 100%; margin-top: 6px; padding: 8px;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel-2); color: var(--text); cursor: pointer;
+}
+.profile-note { color: var(--muted); font-size: 10px; line-height: 1.4; margin-top: 7px; }

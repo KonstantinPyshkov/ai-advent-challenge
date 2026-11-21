@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Huginn</title>
-  <link rel="stylesheet" href="/styles.css?v=day26">
+  <link rel="stylesheet" href="/styles.css?v=day28">
 </head>
 <body>
 <div class="app">
@@ -33,9 +33,12 @@
 
   <main class="chat">
     <header class="chat-header">
-      <div>
-        <div id="chat-title" class="chat-title">Huginn</div>
-        <div id="chat-subtitle" class="chat-subtitle">локальный агент</div>
+      <div class="chat-title-wrap">
+        <button id="sidebar-toggle" class="sidebar-toggle" type="button" title="Скрыть список чатов">☰</button>
+        <div>
+          <div id="chat-title" class="chat-title">Huginn</div>
+          <div id="chat-subtitle" class="chat-subtitle">локальный агент</div>
+        </div>
       </div>
       <div class="chat-actions">
         <button id="branch-button" class="branch-button" type="button" title="Создать ветку от текущего сообщения">Ветка</button>
@@ -50,7 +53,7 @@
         <div class="welcome-mark">H</div>
         <h1>Huginn</h1>
         <p>Локальный агент с инструментами и памятью.</p>
-        <p class="muted">Создайте чат слева. Чат и инструменты будут добавлены на следующем шаге.</p>
+        <p class="muted">Создайте чат слева, чтобы начать диалог.</p>
       </div>
     </section>
 
@@ -70,14 +73,52 @@
   </main>
 
   <aside class="inspector">
-    <div class="inspector-section">
-      <div class="section-label">Модель</div>
+    <details class="inspector-section" open>
+      <summary class="section-label">Профиль</summary>
+      <label class="field-label">Активный профиль</label>
+      <select id="profile-active" class="context-select"></select>
+      <button id="profile-new" class="profile-test" type="button">Новый профиль</button>
+      <label class="field-label">Имя</label>
+      <input id="profile-name" class="profile-input" placeholder="Профиль 1">
+      <div class="profile-grid">
+        <div>
+          <label class="field-label">Стиль</label>
+          <select id="profile-style" class="context-select">
+            <option value="concise">Кратко</option>
+            <option value="detailed">Подробно</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label">Формат</label>
+          <select id="profile-format" class="context-select">
+            <option value="no_code">Без кода</option>
+            <option value="code">С кодом</option>
+          </select>
+        </div>
+      </div>
+      <label class="field-label">Тон</label>
+      <select id="profile-tone" class="context-select">
+        <option value="formal">Формально</option>
+        <option value="informal">Неформально</option>
+      </select>
+      <label class="field-label">Ограничения</label>
+      <textarea id="profile-constraints" rows="2" placeholder="через запятую"></textarea>
+      <label class="field-label">Предпочтения</label>
+      <textarea id="profile-preferences" rows="2" placeholder="через запятую"></textarea>
+      <button id="profile-save" class="profile-save" type="button">Сохранить профиль</button>
+      <button id="profile-test" class="profile-test" type="button">Заполнить тестовыми</button>
+      <div id="profile-tokens" class="inspector-muted">—</div>
+      <div class="profile-note">Профиль обновляется по явным фразам: «кратко», «без кода», «на ты».</div>
+    </details>
+
+    <details class="inspector-section" open>
+      <summary class="section-label">Модель</summary>
       <div id="inspector-model" class="inspector-value">—</div>
       <div id="inspector-mode" class="inspector-muted">—</div>
-    </div>
+    </details>
 
-    <div class="inspector-section">
-      <div class="section-label">Контекст</div>
+    <details class="inspector-section" open>
+      <summary class="section-label">Контекст</summary>
       <select id="context-strategy" class="context-select">
         <option value="full">Полная история</option>
         <option value="summary">Summary</option>
@@ -86,10 +127,10 @@
         <option value="memory">Memory layers</option>
       </select>
       <div id="context-info" class="inspector-muted">Полная история</div>
-    </div>
+    </details>
 
-    <div class="inspector-section">
-      <div class="section-label">Память</div>
+    <details class="inspector-section" open>
+      <summary class="section-label">Память</summary>
       <div id="memory-info" class="memory-info">—</div>
       <div class="memory-form">
         <select id="memory-layer">
@@ -106,10 +147,10 @@
         <button type="button" data-memory-clear="WORKING">Очистить working</button>
         <button type="button" data-memory-clear="LONG_TERM">Очистить long</button>
       </div>
-    </div>
+    </details>
 
-    <div class="inspector-section">
-      <div class="section-label">Токены</div>
+    <details class="inspector-section" open>
+      <summary class="section-label">Токены</summary>
       <dl class="stats">
         <div><dt>Последний вызов</dt><dd id="stat-request">—</dd></div>
         <div><dt>Токены ответа</dt><dd id="stat-response">—</dd></div>
@@ -117,38 +158,33 @@
         <div><dt>Контекст</dt><dd id="stat-context">—</dd></div>
       </dl>
       <div class="context-bar"><div id="context-fill" class="context-fill"></div></div>
-    </div>
+    </details>
 
-    <div class="inspector-section">
-      <div class="section-label">Стоимость</div>
+    <details class="inspector-section" open>
+      <summary class="section-label">Стоимость</summary>
       <dl class="stats">
         <div><dt>Запрос</dt><dd id="stat-request-cost">—</dd></div>
         <div><dt>Чат</dt><dd id="stat-chat-cost">—</dd></div>
       </dl>
-    </div>
+    </details>
 
-    <div class="inspector-section">
-      <div class="section-label">Сессия</div>
+    <details class="inspector-section" open>
+      <summary class="section-label">Сессия</summary>
       <dl class="stats">
         <div><dt>Ходов</dt><dd id="stat-turns">0</dd></div>
         <div><dt>Шагов</dt><dd id="stat-steps">0</dd></div>
         <div><dt>Ток/с</dt><dd id="stat-tps">—</dd></div>
       </dl>
-    </div>
+    </details>
 
-    <div class="inspector-section">
-      <div class="section-label">Инструменты</div>
-      <div id="tools-list" class="tools-list"></div>
-    </div>
-
-    <div class="inspector-section grow">
-      <div class="section-label">Trace</div>
+    <details class="inspector-section grow" open>
+      <summary class="section-label">Trace</summary>
       <div id="trace-list" class="trace-list">
         <div class="inspector-muted">Пока нет шагов</div>
       </div>
-    </div>
+    </details>
   </aside>
 </div>
-<script src="/app.js?v=day26"></script>
+<script src="/app.js?v=day29"></script>
 </body>
 </html>

@@ -47,6 +47,7 @@ public final class DefaultAgentRuntime implements AgentRuntime {
     private final String systemPrompt;
     private final AgentSettings settings;
     private final MemoryService memory;
+    private final ProfileService profile;
 
     public DefaultAgentRuntime(ModelPort model, ToolRegistry tools) {
         this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT,
@@ -66,6 +67,12 @@ public final class DefaultAgentRuntime implements AgentRuntime {
         this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT, settings, memory);
     }
 
+    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, AgentSettings settings,
+                               MemoryService memory, ProfileService profile) {
+        this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT, settings,
+                memory, profile);
+    }
+
     public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
                                String systemPrompt) {
         this(model, tools, clock, systemPrompt, AgentSettings.defaults());
@@ -79,12 +86,19 @@ public final class DefaultAgentRuntime implements AgentRuntime {
     public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
                                String systemPrompt, AgentSettings settings,
                                MemoryService memory) {
+        this(model, tools, clock, systemPrompt, settings, memory, null);
+    }
+
+    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
+                               String systemPrompt, AgentSettings settings,
+                               MemoryService memory, ProfileService profile) {
         this.model = model;
         this.tools = tools;
         this.clock = clock;
         this.systemPrompt = systemPrompt == null ? "" : systemPrompt.strip();
         this.settings = settings == null ? AgentSettings.defaults() : settings;
         this.memory = memory;
+        this.profile = profile;
     }
 
     @Override
@@ -141,6 +155,11 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                     context.addAll(recentMessages(messages, settings.windowSize()));
                 }
                 default -> context.addAll(messages);
+            }
+            if (profile != null) {
+                context.add(new AgentMessage(
+                        "profile", Role.SYSTEM, profile.block(), List.of(), null, null,
+                        null, Instant.now(clock)));
             }
 
             int limit = model.descriptor().contextLimit() == null

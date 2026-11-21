@@ -8,12 +8,14 @@ import ru.pyshkov.huginn.agent.AgentService;
 import ru.pyshkov.huginn.agent.InMemoryConversationStore;
 import ru.pyshkov.huginn.agent.store.SqliteConversationStore;
 import ru.pyshkov.huginn.agent.store.SqliteMemoryStore;
+import ru.pyshkov.huginn.agent.store.SqliteProfileStore;
 import ru.pyshkov.huginn.agent.model.DeepSeekKeyResolver;
 import ru.pyshkov.huginn.agent.model.DeepSeekModelPort;
 import ru.pyshkov.huginn.agent.model.OllamaModelPort;
 import ru.pyshkov.huginn.agent.runtime.DefaultAgentRuntime;
 import ru.pyshkov.huginn.agent.runtime.FactsService;
 import ru.pyshkov.huginn.agent.runtime.MemoryService;
+import ru.pyshkov.huginn.agent.runtime.ProfileService;
 import ru.pyshkov.huginn.agent.runtime.SummaryService;
 import ru.pyshkov.huginn.agent.tool.CalculatorTool;
 import ru.pyshkov.huginn.agent.tool.CityTimeTool;
@@ -101,9 +103,20 @@ public class HuginnApplication {
     }
 
     @Bean
+    ru.pyshkov.huginn.core.ProfileStore profileStore(
+            @Value("${huginn.db-path:./data/huginn.db}") String dbPath) {
+        return new SqliteProfileStore(dbPath);
+    }
+
+    @Bean
+    ProfileService profileService(ru.pyshkov.huginn.core.ProfileStore store) {
+        return new ProfileService(store);
+    }
+
+    @Bean
     AgentRuntime agentRuntime(ModelPort model, ToolRegistry tools, AgentSettings settings,
-                              MemoryService memory) {
-        return new DefaultAgentRuntime(model, tools, settings, memory);
+                              MemoryService memory, ProfileService profile) {
+        return new DefaultAgentRuntime(model, tools, settings, memory, profile);
     }
 
     @Bean
@@ -123,8 +136,8 @@ public class HuginnApplication {
     @Bean
     AgentService agentService(ConversationStore store, AgentRuntime runtime, ModelPort model,
                               SummaryService summaries, FactsService facts,
-                              MemoryService memory) {
-        return new AgentService(store, runtime, model, summaries, facts, memory);
+                              MemoryService memory, ProfileService profile) {
+        return new AgentService(store, runtime, model, summaries, facts, memory, profile);
     }
 
     @Bean(destroyMethod = "shutdown")

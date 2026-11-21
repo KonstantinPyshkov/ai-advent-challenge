@@ -3,8 +3,8 @@ const state = {
   sessions: [],
   current: null,
   streaming: false,
-  tools: [],
   memory: null,
+  profiles: [],
   trace: [],
   stats: {
     turns: 0, steps: 0, tps: null,
@@ -68,29 +68,41 @@ function isCompatible(session) {
     && session.modelId === state.config.model;
 }
 
-async function loadTools() {
+async function loadProfiles() {
   try {
-    state.tools = await api('/api/tools');
-    renderTools();
+    const data = await api('/api/profiles');
+    state.profiles = data.profiles || [];
+    const active = data.active;
+    const select = $('profile-active');
+    select.innerHTML = state.profiles.map(p =>
+      `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`
+    ).join('');
+    if (active) {
+      select.value = active.id;
+      fillProfile(active);
+    }
   } catch (e) {
-    $('tools-list').innerHTML = '<div class="inspector-muted">Не удалось загрузить инструменты</div>';
+    // Profile is optional for an empty installation.
   }
 }
 
-function renderTools() {
-  const list = $('tools-list');
-  if (!state.tools.length) {
-    list.innerHTML = '<div class="inspector-muted">Инструменты не подключены</div>';
-    return;
-  }
-  list.innerHTML = state.tools.map(tool => `
-    <div class="tool-row">
-      <div class="tool-row-main">
-        <div class="tool-row-name">${escapeHtml(tool.name)}</div>
-        <div class="tool-row-desc">${escapeHtml(tool.description || '')}</div>
-      </div>
-    </div>
-  `).join('');
+function fillProfile(profile) {
+  $('profile-name').value = profile.name || '';
+  $('profile-style').value = profile.style || 'detailed';
+  $('profile-format').value = profile.format || 'code';
+  $('profile-tone').value = profile.tone || 'formal';
+  $('profile-constraints').value = profile.constraints || '';
+  $('profile-preferences').value = profile.preferences || '';
+  updateProfileTokens();
+}
+
+function updateProfileTokens() {
+  const text = [
+    $('profile-name').value, $('profile-style').value, $('profile-format').value,
+    $('profile-tone').value, $('profile-constraints').value,
+    $('profile-preferences').value
+  ].join(' ');
+  $('profile-tokens').textContent = `≈ ${Math.ceil(text.length / 3)} ток.`;
 }
 
 async function loadStats(id) {
@@ -222,7 +234,6 @@ async function openSession(id) {
   $('context-warning').classList.add('hidden');
   state.trace = [];
   renderTrace();
-  renderTools();
   renderSessions();
   $('chat-title').textContent = state.current.title;
   $('chat-subtitle').textContent = `${state.current.mode.toLowerCase()} · ${state.current.modelId}`;
@@ -583,6 +594,7 @@ async function sendMessage() {
     $('send-button').disabled = false;
     input.focus();
     await loadSessions();
+    await loadProfiles();
     await loadMemory();
     await loadStats(state.current?.id);
     scrollBottom();
@@ -702,6 +714,67 @@ $('context-strategy').addEventListener('change', async (event) => {
   }
 });
 
+$('profile-new').addEventListener('click', async () => {
+  try {
+    await api('/api/profiles', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Новый профиль', style: 'detailed', format: 'code',
+        tone: 'formal', constraints: '', preferences: '',
+        autoUpdate: true, active: true
+      })
+    });
+    await loadProfiles();
+  } catch (e) {
+    window.alert('Не удалось создать профиль: ' + e.message);
+  }
+});
+
+$('profile-active').addEventListener('change', async () => {
+  const id = $('profile-active').value;
+  if (!id) return;
+  await api(`/api/profiles/${encodeURIComponent(id)}/activate`, { method: 'POST' });
+  await loadProfiles();
+});
+
+$('profile-save').addEventListener('click', async () => {
+  const active = state.profiles.find(p => p.id === $('profile-active').value);
+  if (!active) return;
+  try {
+    await api('/api/profiles', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: active.id,
+        name: $('profile-name').value.trim() || 'Профиль',
+        style: $('profile-style').value,
+        format: $('profile-format').value,
+        tone: $('profile-tone').value,
+        constraints: $('profile-constraints').value.trim(),
+        preferences: $('profile-preferences').value.trim(),
+        autoUpdate: true,
+        active: true,
+        createdAt: active.createdAt
+      })
+    });
+    await loadProfiles();
+  } catch (e) {
+    window.alert('Не удалось сохранить профиль: ' + e.message);
+  }
+});
+
+$('profile-test').addEventListener('click', () => {
+  fillProfile({
+    name: 'Профиль тестовый', style: 'concise', format: 'no_code',
+    tone: 'informal', constraints: 'без эмодзи',
+    preferences: 'короткие ответы'
+  });
+});
+
+['profile-name', 'profile-style', 'profile-format', 'profile-tone',
+ 'profile-constraints', 'profile-preferences'].forEach(id => {
+  $(id).addEventListener('input', updateProfileTokens);
+});
+
 $('memory-refresh').addEventListener('click', () => loadMemory());
 
 $('memory-add').addEventListener('click', async () => {
@@ -754,10 +827,19 @@ $('message-input').addEventListener('keydown', (event) => {
   }
 });
 
+const sidebarToggle = $('sidebar-toggle');
+const appElement = document.querySelector('.app');
+const savedCollapsed = localStorage.getItem('huginn.sidebarCollapsed') === '1';
+appElement.classList.toggle('sidebar-collapsed', savedCollapsed);
+sidebarToggle?.addEventListener('click', () => {
+  const collapsed = appElement.classList.toggle('sidebar-collapsed');
+  localStorage.setItem('huginn.sidebarCollapsed', collapsed ? '1' : '0');
+});
+
 (async () => {
   await loadConfig();
   await loadHealth();
-  await loadTools();
+  await loadProfiles();
   await loadSessions();
 
   // Every UI launch starts with a fresh chat for the current model.

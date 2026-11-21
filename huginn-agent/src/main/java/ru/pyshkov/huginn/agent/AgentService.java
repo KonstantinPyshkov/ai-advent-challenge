@@ -7,6 +7,7 @@ import ru.pyshkov.huginn.core.AgentTurnResult;
 import ru.pyshkov.huginn.core.ConversationStore;
 import ru.pyshkov.huginn.agent.runtime.FactsService;
 import ru.pyshkov.huginn.agent.runtime.MemoryService;
+import ru.pyshkov.huginn.agent.runtime.ProfileService;
 import ru.pyshkov.huginn.agent.runtime.SummaryService;
 import ru.pyshkov.huginn.core.ModelPort;
 
@@ -20,16 +21,18 @@ public final class AgentService {
     private final SummaryService summaries;
     private final FactsService facts;
     private final MemoryService memory;
+    private final ProfileService profiles;
 
     public AgentService(ConversationStore store, AgentRuntime runtime, ModelPort model,
                         SummaryService summaries, FactsService facts,
-                        MemoryService memory) {
+                        MemoryService memory, ProfileService profiles) {
         this.store = store;
         this.runtime = runtime;
         this.model = model;
         this.summaries = summaries;
         this.facts = facts;
         this.memory = memory;
+        this.profiles = profiles;
     }
 
     public AgentTurnResult send(String sessionId, String content, Consumer<AgentEvent> events) {
@@ -48,6 +51,7 @@ public final class AgentService {
                     session.strategy(), session.messages(), session.facts(), session.summary(),
                     session.summaryThrough(), session.limits(), session.createdAt(), session.updatedAt());
         }
+        profiles.observe(content);
         session = facts.update(session, content, events);
         if ("memory".equals(session.strategy())) {
             memory.migrateFacts(session);
