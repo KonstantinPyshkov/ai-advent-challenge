@@ -43,7 +43,8 @@ public final class FactsService {
 
     public AgentSession update(AgentSession session, String userMessage,
                                Consumer<AgentEvent> events) {
-        if (!"facts".equals(session.strategy()) || userMessage == null || userMessage.isBlank()) {
+        if ((!"facts".equals(session.strategy()) && !"memory".equals(session.strategy()))
+                || userMessage == null || userMessage.isBlank()) {
             return session;
         }
         try {

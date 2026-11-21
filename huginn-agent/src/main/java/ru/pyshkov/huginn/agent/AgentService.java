@@ -6,6 +6,7 @@ import ru.pyshkov.huginn.core.AgentSession;
 import ru.pyshkov.huginn.core.AgentTurnResult;
 import ru.pyshkov.huginn.core.ConversationStore;
 import ru.pyshkov.huginn.agent.runtime.FactsService;
+import ru.pyshkov.huginn.agent.runtime.MemoryService;
 import ru.pyshkov.huginn.agent.runtime.SummaryService;
 import ru.pyshkov.huginn.core.ModelPort;
 
@@ -18,14 +19,17 @@ public final class AgentService {
     private final ModelPort model;
     private final SummaryService summaries;
     private final FactsService facts;
+    private final MemoryService memory;
 
     public AgentService(ConversationStore store, AgentRuntime runtime, ModelPort model,
-                        SummaryService summaries, FactsService facts) {
+                        SummaryService summaries, FactsService facts,
+                        MemoryService memory) {
         this.store = store;
         this.runtime = runtime;
         this.model = model;
         this.summaries = summaries;
         this.facts = facts;
+        this.memory = memory;
     }
 
     public AgentTurnResult send(String sessionId, String content, Consumer<AgentEvent> events) {
@@ -45,6 +49,9 @@ public final class AgentService {
                     session.summaryThrough(), session.limits(), session.createdAt(), session.updatedAt());
         }
         session = facts.update(session, content, events);
+        if ("memory".equals(session.strategy())) {
+            memory.migrateFacts(session);
+        }
         AgentTurnResult result = runtime.run(session, content, events);
         AgentSession updated = summaries.update(result.session(), events);
         store.save(updated);

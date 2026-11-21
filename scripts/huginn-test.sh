@@ -16,4 +16,5 @@ java -cp "$CP" ru.pyshkov.huginn.agent.TokenStatsSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.ContextOverflowSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.SummaryServiceSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.FactsServiceSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.MemoryServiceSelfTest
 echo "HUGINN_TESTS_OK"

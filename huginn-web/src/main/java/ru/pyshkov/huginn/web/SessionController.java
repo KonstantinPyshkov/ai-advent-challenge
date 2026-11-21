@@ -102,7 +102,8 @@ public class SessionController {
         String strategy = request.strategy() == null
                 ? null : request.strategy().strip().toLowerCase();
         if (strategy != null && !strategy.equals("full") && !strategy.equals("summary")
-                && !strategy.equals("sliding") && !strategy.equals("facts")) {
+                && !strategy.equals("sliding") && !strategy.equals("facts")
+                && !strategy.equals("memory")) {
             return ResponseEntity.badRequest().build();
         }
         return store.find(id)

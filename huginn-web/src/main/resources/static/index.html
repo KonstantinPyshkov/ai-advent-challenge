@@ -83,8 +83,29 @@
         <option value="summary">Summary</option>
         <option value="sliding">Sliding window</option>
         <option value="facts">Sticky facts</option>
+        <option value="memory">Memory layers</option>
       </select>
       <div id="context-info" class="inspector-muted">Полная история</div>
+    </div>
+
+    <div class="inspector-section">
+      <div class="section-label">Память</div>
+      <div id="memory-info" class="memory-info">—</div>
+      <div class="memory-form">
+        <select id="memory-layer">
+          <option value="WORKING">Рабочая</option>
+          <option value="LONG_TERM">Долговременная</option>
+        </select>
+        <input id="memory-key" placeholder="ключ">
+        <input id="memory-value" placeholder="значение">
+        <button id="memory-add" type="button">Добавить</button>
+      </div>
+      <div class="memory-actions">
+        <button type="button" id="memory-refresh">Обновить</button>
+        <button type="button" data-memory-clear="SHORT_TERM">Очистить short</button>
+        <button type="button" data-memory-clear="WORKING">Очистить working</button>
+        <button type="button" data-memory-clear="LONG_TERM">Очистить long</button>
+      </div>
     </div>
 
     <div class="inspector-section">

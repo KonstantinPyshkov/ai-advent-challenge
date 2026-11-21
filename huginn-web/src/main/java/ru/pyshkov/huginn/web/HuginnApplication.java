@@ -7,11 +7,13 @@ import org.springframework.context.annotation.Bean;
 import ru.pyshkov.huginn.agent.AgentService;
 import ru.pyshkov.huginn.agent.InMemoryConversationStore;
 import ru.pyshkov.huginn.agent.store.SqliteConversationStore;
+import ru.pyshkov.huginn.agent.store.SqliteMemoryStore;
 import ru.pyshkov.huginn.agent.model.DeepSeekKeyResolver;
 import ru.pyshkov.huginn.agent.model.DeepSeekModelPort;
 import ru.pyshkov.huginn.agent.model.OllamaModelPort;
 import ru.pyshkov.huginn.agent.runtime.DefaultAgentRuntime;
 import ru.pyshkov.huginn.agent.runtime.FactsService;
+import ru.pyshkov.huginn.agent.runtime.MemoryService;
 import ru.pyshkov.huginn.agent.runtime.SummaryService;
 import ru.pyshkov.huginn.agent.tool.CalculatorTool;
 import ru.pyshkov.huginn.agent.tool.CityTimeTool;
@@ -88,8 +90,20 @@ public class HuginnApplication {
     }
 
     @Bean
-    AgentRuntime agentRuntime(ModelPort model, ToolRegistry tools, AgentSettings settings) {
-        return new DefaultAgentRuntime(model, tools, settings);
+    ru.pyshkov.huginn.core.MemoryStore memoryStore(
+            @Value("${huginn.db-path:./data/huginn.db}") String dbPath) {
+        return new SqliteMemoryStore(dbPath);
+    }
+
+    @Bean
+    MemoryService memoryService(ru.pyshkov.huginn.core.MemoryStore store) {
+        return new MemoryService(store);
+    }
+
+    @Bean
+    AgentRuntime agentRuntime(ModelPort model, ToolRegistry tools, AgentSettings settings,
+                              MemoryService memory) {
+        return new DefaultAgentRuntime(model, tools, settings, memory);
     }
 
     @Bean
@@ -108,8 +122,9 @@ public class HuginnApplication {
 
     @Bean
     AgentService agentService(ConversationStore store, AgentRuntime runtime, ModelPort model,
-                              SummaryService summaries, FactsService facts) {
-        return new AgentService(store, runtime, model, summaries, facts);
+                              SummaryService summaries, FactsService facts,
+                              MemoryService memory) {
+        return new AgentService(store, runtime, model, summaries, facts, memory);
     }
 
     @Bean(destroyMethod = "shutdown")

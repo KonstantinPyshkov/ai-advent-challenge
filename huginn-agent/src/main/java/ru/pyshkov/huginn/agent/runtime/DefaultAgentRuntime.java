@@ -46,6 +46,7 @@ public final class DefaultAgentRuntime implements AgentRuntime {
     private final Clock clock;
     private final String systemPrompt;
     private final AgentSettings settings;
+    private final MemoryService memory;
 
     public DefaultAgentRuntime(ModelPort model, ToolRegistry tools) {
         this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT,
@@ -57,7 +58,12 @@ public final class DefaultAgentRuntime implements AgentRuntime {
     }
 
     public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, AgentSettings settings) {
-        this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT, settings);
+        this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT, settings, null);
+    }
+
+    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, AgentSettings settings,
+                               MemoryService memory) {
+        this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT, settings, memory);
     }
 
     public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
@@ -67,11 +73,18 @@ public final class DefaultAgentRuntime implements AgentRuntime {
 
     public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
                                String systemPrompt, AgentSettings settings) {
+        this(model, tools, clock, systemPrompt, settings, null);
+    }
+
+    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
+                               String systemPrompt, AgentSettings settings,
+                               MemoryService memory) {
         this.model = model;
         this.tools = tools;
         this.clock = clock;
         this.systemPrompt = systemPrompt == null ? "" : systemPrompt.strip();
         this.settings = settings == null ? AgentSettings.defaults() : settings;
+        this.memory = memory;
     }
 
     @Override
@@ -105,6 +118,17 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                     context.addAll(messages.subList(from, messages.size()));
                 }
                 case "sliding" -> context.addAll(recentMessages(messages, settings.windowSize()));
+                case "memory" -> {
+                    if (memory != null) {
+                        String block = memory.block(session);
+                        if (!block.isBlank()) {
+                            context.add(new AgentMessage(
+                                    "memory", Role.SYSTEM, block, List.of(), null, null,
+                                    null, Instant.now(clock)));
+                        }
+                    }
+                    context.addAll(recentMessages(messages, settings.windowSize()));
+                }
                 case "facts" -> {
                     if (!session.facts().isEmpty()) {
                         StringBuilder block = new StringBuilder("Известные факты:\n");

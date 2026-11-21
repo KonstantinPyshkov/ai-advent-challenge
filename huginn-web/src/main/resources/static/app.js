@@ -4,6 +4,7 @@ const state = {
   current: null,
   streaming: false,
   tools: [],
+  memory: null,
   trace: [],
   stats: {
     turns: 0, steps: 0, tps: null,
@@ -50,6 +51,8 @@ function updateContextInfo() {
   } else if (session.strategy === 'facts') {
     const count = Object.keys(session.facts || {}).length;
     $('context-info').textContent = `Facts: ${count}`;
+  } else if (session.strategy === 'memory') {
+    $('context-info').textContent = 'Рабочая + долговременная + последние 8';
   } else {
     const through = session.summaryThrough || 0;
     const summaryTokens = session.summary
@@ -106,6 +109,25 @@ async function loadStats(id) {
     updateStats();
   } catch (e) {
     // Stats are optional for an empty or deleted session.
+  }
+}
+
+async function loadMemory() {
+  if (!state.current) {
+    $('memory-info').textContent = '—';
+    return;
+  }
+  try {
+    const data = await api(`/api/memory?sessionId=${encodeURIComponent(state.current.id)}`);
+    state.memory = data;
+    const working = (data.working || []).length;
+    const longTerm = (data.longTerm || []).length;
+    $('memory-info').innerHTML =
+      `Short: ${data.shortTerm?.count || 0} / ${data.shortTerm?.tokens || 0} ток. · `
+      + `Working: ${working} / ${data.workingTokens || 0} ток. · `
+      + `Long-term: ${longTerm} / ${data.longTermTokens || 0} ток.`;
+  } catch (e) {
+    $('memory-info').textContent = 'Ошибка памяти';
   }
 }
 
@@ -216,6 +238,7 @@ async function openSession(id) {
       `чат создан с ${state.current.modelId} · текущая модель ${state.config?.model || '—'}`;
   }
   renderMessages();
+  await loadMemory();
   await loadStats(state.current.id);
   updateStats();
 }
@@ -560,6 +583,7 @@ async function sendMessage() {
     $('send-button').disabled = false;
     input.focus();
     await loadSessions();
+    await loadMemory();
     await loadStats(state.current?.id);
     scrollBottom();
   }
@@ -676,6 +700,49 @@ $('context-strategy').addEventListener('change', async (event) => {
     window.alert('Не удалось изменить стратегию: ' + e.message);
     event.target.value = state.current.strategy || 'full';
   }
+});
+
+$('memory-refresh').addEventListener('click', () => loadMemory());
+
+$('memory-add').addEventListener('click', async () => {
+  if (!state.current) return;
+  const key = $('memory-key').value.trim();
+  const value = $('memory-value').value.trim();
+  const layer = $('memory-layer').value;
+  if (!key || !value) return;
+  try {
+    await api('/api/memory', {
+      method: 'POST',
+      body: JSON.stringify({
+        layer, sessionId: state.current.id, key, value, source: 'manual'
+      })
+    });
+    $('memory-key').value = '';
+    $('memory-value').value = '';
+    await loadMemory();
+  } catch (e) {
+    window.alert('Не удалось сохранить память: ' + e.message);
+  }
+});
+
+document.querySelectorAll('[data-memory-clear]').forEach(button => {
+  button.addEventListener('click', async () => {
+    if (!state.current) return;
+    const layer = button.dataset.memoryClear;
+    if (!window.confirm(`Очистить слой ${layer}?`)) return;
+    try {
+      await api(`/api/memory/${layer}?sessionId=${encodeURIComponent(state.current.id)}`, {
+        method: 'DELETE'
+      });
+      if (layer === 'SHORT_TERM') {
+        await openSession(state.current.id);
+      } else {
+        await loadMemory();
+      }
+    } catch (e) {
+      window.alert('Не удалось очистить память: ' + e.message);
+    }
+  });
 });
 
 $('new-session').addEventListener('click', () => createSession().catch(console.error));
