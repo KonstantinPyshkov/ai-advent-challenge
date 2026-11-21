@@ -54,3 +54,6 @@ config/*.local.properties
 
 # Local automation, raw results, venv and screenshots
 /automation/
+
+# Development-only defect logs (not part of the day deliverable)
+reports/**/defects.md

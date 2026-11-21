@@ -33,13 +33,41 @@ public final class DefaultAgentRuntime implements AgentRuntime {
             Если пользователь говорит «меня зовут …» или спрашивает
             «как меня зовут?», речь идёт о пользователе, а не о тебе.
             Не называй себя языковой моделью, Ollama или именем модели.
-            Используй инструменты только для времени, арифметики и времени в городе.
-            Не вызывай инструменты для обсуждения проекта, планов, бюджета,
-            команды, сроков и текстовых вопросов.
+            Используй инструменты для времени, арифметики, времени в городе и,
+            если включён режим задачи, для работы с её состоянием.
             Не выдумывай время, города, вычисления и результаты инструментов.
             Если инструмент вернул ошибку, сообщи об этом пользователю.
-            После получения результата инструмента сформулируй ответ.
+            Если включён режим задачи, его этап, шаг и ожидаемое действие даны
+            в системном блоке состояния задачи. Заполняй анкету только явными
+            ответами пользователя через task_survey, план — через task_plan,
+            результат — через task_result, паузу — через task_pause. Не
+            придумывай отсутствующие ответы: попроси их у пользователя.
+            Переходи на следующий этап через task_transition только после
+            явной просьбы пользователя. Для DONE нужен confirm=true и только
+            после успешной проверки. Не перескакивай этапы и не завершай
+            задачу без проверки. Если сервер отклонил переход, объясни причину
+            и не повторяй его вслепую. Пользователь может подтвердить переход
+            кнопкой в правой панели. Вне режима задачи инструменты задачи
+            не вызывай. После получения результата инструмента сформулируй
+            ответ.
             """;
+
+    private static final String SHORT_ANSWER_CLAUSE = """
+            Отвечай кратко: 1–3 предложения, без вступлений, без пересказа
+            состояния задачи и без длинных списков, если пользователь не
+            попросил подробнее.
+            """;
+
+    /**
+     * Глобальный системный промпт с учётом настройки краткости.
+     * answer-style=short — короткие ответы, detailed — без ограничения.
+     */
+    public static String systemPrompt(String answerStyle) {
+        if (answerStyle == null || !"short".equalsIgnoreCase(answerStyle.strip())) {
+            return DEFAULT_SYSTEM_PROMPT;
+        }
+        return DEFAULT_SYSTEM_PROMPT + "\n" + SHORT_ANSWER_CLAUSE;
+    }
 
     private final ModelPort model;
     private final ToolRegistry tools;
@@ -48,6 +76,7 @@ public final class DefaultAgentRuntime implements AgentRuntime {
     private final AgentSettings settings;
     private final MemoryService memory;
     private final ProfileService profile;
+    private final TaskService tasks;
 
     public DefaultAgentRuntime(ModelPort model, ToolRegistry tools) {
         this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT,
@@ -70,7 +99,13 @@ public final class DefaultAgentRuntime implements AgentRuntime {
     public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, AgentSettings settings,
                                MemoryService memory, ProfileService profile) {
         this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT, settings,
-                memory, profile);
+                memory, profile, null);
+    }
+
+    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, AgentSettings settings,
+                               MemoryService memory, ProfileService profile, TaskService tasks) {
+        this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT, settings,
+                memory, profile, tasks);
     }
 
     public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
@@ -92,6 +127,13 @@ public final class DefaultAgentRuntime implements AgentRuntime {
     public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
                                String systemPrompt, AgentSettings settings,
                                MemoryService memory, ProfileService profile) {
+        this(model, tools, clock, systemPrompt, settings, memory, profile, null);
+    }
+
+    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
+                               String systemPrompt, AgentSettings settings,
+                               MemoryService memory, ProfileService profile,
+                               TaskService tasks) {
         this.model = model;
         this.tools = tools;
         this.clock = clock;
@@ -99,6 +141,7 @@ public final class DefaultAgentRuntime implements AgentRuntime {
         this.settings = settings == null ? AgentSettings.defaults() : settings;
         this.memory = memory;
         this.profile = profile;
+        this.tasks = tasks;
     }
 
     @Override
@@ -161,6 +204,11 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                         "profile", Role.SYSTEM, profile.block(), List.of(), null, null,
                         null, Instant.now(clock)));
             }
+            if (tasks != null && tasks.isEnabled(session.id())) {
+                context.add(new AgentMessage(
+                        "task", Role.SYSTEM, tasks.block(session.id()), List.of(), null, null,
+                        null, Instant.now(clock)));
+            }
 
             int limit = model.descriptor().contextLimit() == null
                     ? 0 : model.descriptor().contextLimit();
@@ -206,7 +254,7 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                     throw new IllegalStateException("Превышен лимит вызовов инструментов");
                 }
                 events.accept(new AgentEvent.ToolCallRequested(call));
-                ToolResult toolResult = execute(call, session.id());
+                ToolResult toolResult = execute(call, session.id(), userMessage);
                 events.accept(new AgentEvent.ToolResultReady(toolResult));
                 messages.add(new AgentMessage(
                         UUID.randomUUID().toString(), Role.TOOL,
@@ -219,14 +267,15 @@ public final class DefaultAgentRuntime implements AgentRuntime {
         throw new IllegalStateException("Превышен лимит шагов агента");
     }
 
-    private ToolResult execute(ToolCall call, String sessionId) {
+    private ToolResult execute(ToolCall call, String sessionId, String lastUserMessage) {
         ToolPort tool = tools.find(call.name()).orElse(null);
         if (tool == null) {
             return new ToolResult(call.id(), call.name(),
                     "Неизвестный инструмент: " + call.name(), true);
         }
         try {
-            ToolResult result = tool.execute(call.arguments(), new ToolContext(sessionId, clock));
+            ToolResult result = tool.execute(call.arguments(),
+                    new ToolContext(sessionId, clock, lastUserMessage));
             return new ToolResult(call.id(), call.name(), result.content(), result.error());
         } catch (RuntimeException e) {
             return new ToolResult(call.id(), call.name(),

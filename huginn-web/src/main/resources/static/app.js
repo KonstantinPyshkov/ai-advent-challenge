@@ -4,6 +4,7 @@ const state = {
   current: null,
   streaming: false,
   memory: null,
+  task: null,
   profiles: [],
   trace: [],
   stats: {
@@ -21,7 +22,14 @@ async function api(path, options = {}) {
     headers: { 'Content-Type': 'application/json' },
     ...options
   });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) {
+    let message = `HTTP ${response.status}`;
+    try {
+      const body = await response.json();
+      if (body && body.error) message = body.error;
+    } catch (e) { /* non-JSON error */ }
+    throw new Error(message);
+  }
   if (response.status === 204) return null;
   return response.json();
 }
@@ -66,6 +74,105 @@ function isCompatible(session) {
   return !!session && !!state.config
     && session.mode === state.config.mode
     && session.modelId === state.config.model;
+}
+
+const TASK_NEXT = {
+  INTAKE: 'PLANNING',
+  PLANNING: 'EXECUTION',
+  EXECUTION: 'VALIDATION',
+  VALIDATION: 'DONE'
+};
+
+function showTaskMessage(text, kind) {
+  const box = $('task-message');
+  if (!box) return;
+  box.textContent = text || '';
+  box.className = 'task-message' + (kind ? ' ' + kind : '');
+  if (!text) box.classList.add('hidden');
+}
+
+function taskShort(value, limit = 90) {
+  const text = String(value || '').trim();
+  return text.length > limit ? text.slice(0, limit) + '…' : text;
+}
+
+function taskSurveyFilled(task) {
+  const data = task.data || {};
+  return ['goal', 'context', 'constraints', 'doneCriteria']
+    .filter(key => String(data[key] || '').trim()).length;
+}
+
+function taskBlocker(task) {
+  const next = TASK_NEXT[task.stage];
+  if (!next) return 'Задача завершена';
+  if (next === 'PLANNING' && taskSurveyFilled(task) < 4) {
+    return 'Заполните анкету в чате';
+  }
+  if (next === 'EXECUTION' && !String(task.data?.plan || '').trim()) {
+    return 'Сохраните план в чате';
+  }
+  if (next === 'VALIDATION' && !String(task.data?.result || '').trim()) {
+    return 'Сохраните результат в чате';
+  }
+  if (next === 'DONE' && !task.validationPassed) {
+    return 'Сначала пройдите проверку';
+  }
+  return '';
+}
+
+function renderTask(task) {
+  state.task = task;
+  const data = task.data || {};
+  $('task-mode').checked = !!task.enabled;
+
+  let info = `Этап: <b>${escapeHtml(task.stage)}</b><br>`
+    + `Шаг: ${escapeHtml(task.step)}<br>`
+    + `Ожидается: ${escapeHtml(task.expectedAction)}`;
+  info += `<br>Анкета: ${taskSurveyFilled(task)} из 4`;
+  if (String(data.plan || '').trim()) {
+    info += `<br>План: ${escapeHtml(taskShort(data.plan))}`;
+  }
+  if (String(data.result || '').trim()) {
+    info += `<br>Результат: ${escapeHtml(taskShort(data.result))}`;
+  }
+  if (task.validationMessage) {
+    info += `<br><span class="${task.validationPassed ? 'task-passed' : 'task-failed'}">`
+      + `Проверка: ${escapeHtml(task.validationMessage)}</span>`;
+  }
+  if (task.paused) {
+    info += '<br><span class="task-paused">Задача на паузе</span>';
+  }
+  if (!task.enabled) {
+    info += '<br><span class="task-paused">Режим задачи выключен</span>';
+  }
+  const blocker = taskBlocker(task);
+  if (blocker && task.enabled && !task.paused) {
+    info += `<br><span class="task-failed">${escapeHtml(blocker)}</span>`;
+  }
+  $('task-info').innerHTML = info;
+
+  const next = TASK_NEXT[task.stage];
+  $('task-next').textContent = next
+    ? `Подтвердить переход в ${next}`
+    : 'Задача завершена';
+  $('task-next').disabled = !next || !task.enabled || task.paused || !!blocker;
+  $('task-next').title = blocker || '';
+}
+
+async function loadTask() {
+  if (!$('task-info')) return;
+  if (!state.current) {
+    state.task = null;
+    $('task-info').textContent = '—';
+    $('task-next').disabled = true;
+    return;
+  }
+  try {
+    const task = await api(`/api/task?sessionId=${encodeURIComponent(state.current.id)}`);
+    renderTask(task);
+  } catch (e) {
+    $('task-info').textContent = 'Ошибка задачи';
+  }
 }
 
 async function loadProfiles() {
@@ -235,6 +342,7 @@ async function openSession(id) {
   state.trace = [];
   renderTrace();
   renderSessions();
+  document.body.dataset.sessionId = state.current.id;
   $('chat-title').textContent = state.current.title;
   $('chat-subtitle').textContent = `${state.current.mode.toLowerCase()} · ${state.current.modelId}`;
   $('inspector-model').textContent = state.current.modelId;
@@ -250,6 +358,7 @@ async function openSession(id) {
   }
   renderMessages();
   await loadMemory();
+  await loadTask();
   await loadStats(state.current.id);
   updateStats();
 }
@@ -596,6 +705,7 @@ async function sendMessage() {
     await loadSessions();
     await loadProfiles();
     await loadMemory();
+    await loadTask();
     await loadStats(state.current?.id);
     scrollBottom();
   }
@@ -727,6 +837,35 @@ $('profile-new').addEventListener('click', async () => {
     await loadProfiles();
   } catch (e) {
     window.alert('Не удалось создать профиль: ' + e.message);
+  }
+});
+
+if ($('task-mode')) $('task-mode').addEventListener('change', async () => {
+  if (!state.current) return;
+  try {
+    const task = await api('/api/task/mode', { method:'POST', body: JSON.stringify({
+      sessionId: state.current.id, enabled: $('task-mode').checked
+    })});
+    renderTask(task);
+    showTaskMessage(task.enabled ? 'Режим задачи включён' : 'Режим задачи выключен', 'ok');
+  } catch (e) {
+    $('task-mode').checked = !$('task-mode').checked;
+    showTaskMessage('Не удалось переключить режим: ' + e.message, 'error');
+  }
+});
+
+if ($('task-next')) $('task-next').addEventListener('click', async () => {
+  if (!state.current || !state.task) return;
+  const next = TASK_NEXT[state.task.stage];
+  if (!next) return;
+  try {
+    const task = await api('/api/task/confirm', {
+      method:'POST', body: JSON.stringify({sessionId: state.current.id})
+    });
+    renderTask(task);
+    showTaskMessage('Переход выполнен: этап ' + task.stage, 'ok');
+  } catch (e) {
+    showTaskMessage('Переход отклонён: ' + e.message, 'error');
   }
 });
 

@@ -4,6 +4,10 @@ import java.time.Clock;
 
 public record ToolContext(
         String sessionId,
-        Clock clock
+        Clock clock,
+        String lastUserMessage
 ) {
+    public ToolContext(String sessionId, Clock clock) {
+        this(sessionId, clock, "");
+    }
 }

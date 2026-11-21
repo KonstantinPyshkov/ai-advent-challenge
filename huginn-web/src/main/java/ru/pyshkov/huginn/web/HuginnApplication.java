@@ -9,6 +9,7 @@ import ru.pyshkov.huginn.agent.InMemoryConversationStore;
 import ru.pyshkov.huginn.agent.store.SqliteConversationStore;
 import ru.pyshkov.huginn.agent.store.SqliteMemoryStore;
 import ru.pyshkov.huginn.agent.store.SqliteProfileStore;
+import ru.pyshkov.huginn.agent.store.SqliteTaskStore;
 import ru.pyshkov.huginn.agent.model.DeepSeekKeyResolver;
 import ru.pyshkov.huginn.agent.model.DeepSeekModelPort;
 import ru.pyshkov.huginn.agent.model.OllamaModelPort;
@@ -16,15 +17,22 @@ import ru.pyshkov.huginn.agent.runtime.DefaultAgentRuntime;
 import ru.pyshkov.huginn.agent.runtime.FactsService;
 import ru.pyshkov.huginn.agent.runtime.MemoryService;
 import ru.pyshkov.huginn.agent.runtime.ProfileService;
+import ru.pyshkov.huginn.agent.runtime.TaskService;
 import ru.pyshkov.huginn.agent.runtime.SummaryService;
 import ru.pyshkov.huginn.agent.tool.CalculatorTool;
 import ru.pyshkov.huginn.agent.tool.CityTimeTool;
 import ru.pyshkov.huginn.agent.tool.CurrentTimeTool;
+import ru.pyshkov.huginn.agent.tool.TaskPauseTool;
+import ru.pyshkov.huginn.agent.tool.TaskPlanTool;
+import ru.pyshkov.huginn.agent.tool.TaskResultTool;
+import ru.pyshkov.huginn.agent.tool.TaskSurveyTool;
+import ru.pyshkov.huginn.agent.tool.TaskTransitionTool;
 import ru.pyshkov.huginn.agent.tool.ToolRegistry;
 import ru.pyshkov.huginn.core.AgentRuntime;
 import ru.pyshkov.huginn.core.AgentSettings;
 import ru.pyshkov.huginn.core.ConversationStore;
 import ru.pyshkov.huginn.core.ModelPort;
+import ru.pyshkov.huginn.core.TaskStore;
 
 import java.time.Duration;
 import java.util.List;
@@ -49,11 +57,16 @@ public class HuginnApplication {
     }
 
     @Bean
-    ToolRegistry toolRegistry() {
+    ToolRegistry toolRegistry(TaskService tasks) {
         return new ToolRegistry(List.of(
                 new CurrentTimeTool(),
                 new CalculatorTool(),
-                new CityTimeTool()
+                new CityTimeTool(),
+                new TaskSurveyTool(tasks),
+                new TaskPlanTool(tasks),
+                new TaskResultTool(tasks),
+                new TaskPauseTool(tasks),
+                new TaskTransitionTool(tasks)
         ));
     }
 
@@ -63,15 +76,18 @@ public class HuginnApplication {
             @Value("${huginn.ollama-url:http://127.0.0.1:11434}") String ollamaUrl,
             @Value("${huginn.deepseek-url:https://api.deepseek.com}") String deepSeekUrl,
             @Value("${huginn.deepseek-key:}") String deepSeekKey,
-            @Value("${huginn.deepseek-reasoning-effort:low}") String deepSeekReasoning,
+            @Value("${huginn.reasoning-level:2}") int reasoningLevel,
+            @Value("${huginn.deepseek-reasoning-effort:}") String deepSeekReasoning,
             @Value("${huginn.model:qwen3.5:9b-mlx}") String model,
             @Value("${huginn.think:true}") boolean think,
             @Value("${huginn.context-limit:8192}") int contextLimit,
             @Value("${huginn.num-ctx:8192}") int numCtx) {
         if ("deepseek".equalsIgnoreCase(provider)) {
+            String effort = deepSeekReasoning == null || deepSeekReasoning.isBlank()
+                    ? reasoningEffort(reasoningLevel) : deepSeekReasoning;
             return new DeepSeekModelPort(
                     deepSeekUrl, model, DeepSeekKeyResolver.resolve(deepSeekKey),
-                    Duration.ofSeconds(300), deepSeekReasoning);
+                    Duration.ofSeconds(300), effort);
         }
         return new OllamaModelPort(
                 ollamaUrl, model, Duration.ofSeconds(300), think, contextLimit, numCtx);
@@ -114,9 +130,33 @@ public class HuginnApplication {
     }
 
     @Bean
+    TaskStore taskStore(@Value("${huginn.db-path:./data/huginn.db}") String dbPath) {
+        return new SqliteTaskStore(dbPath);
+    }
+
+    @Bean
+    TaskService taskService(TaskStore store) {
+        return new TaskService(store);
+    }
+
+    @Bean
     AgentRuntime agentRuntime(ModelPort model, ToolRegistry tools, AgentSettings settings,
-                              MemoryService memory, ProfileService profile) {
-        return new DefaultAgentRuntime(model, tools, settings, memory, profile);
+                              MemoryService memory, ProfileService profile,
+                              TaskService tasks,
+                              @Value("${huginn.answer-style:short}") String answerStyle) {
+        return new DefaultAgentRuntime(model, tools, java.time.Clock.systemDefaultZone(),
+                DefaultAgentRuntime.systemPrompt(answerStyle), settings, memory, profile, tasks);
+    }
+
+    /** Уровень 1..5: 1–2 — low, 3 — medium, 4–5 — high. */
+    private static String reasoningEffort(int level) {
+        if (level <= 2) {
+            return "low";
+        }
+        if (level == 3) {
+            return "medium";
+        }
+        return "high";
     }
 
     @Bean
