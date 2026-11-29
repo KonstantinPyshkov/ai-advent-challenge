@@ -22,8 +22,12 @@ public record McpServerConfig(
         int timeoutSeconds,
         String namespace,
         List<String> excludeTools,
-        boolean enabled
+        boolean enabled,
+        List<String> volumes
 ) {
+
+    /** Только named volume: {@code имя:/путь}; пути хоста запрещены. */
+    private static final String NAMED_VOLUME = "[A-Za-z0-9][A-Za-z0-9_.-]*:/[A-Za-z0-9_./-]+";
 
     public McpServerConfig {
         if (name == null || name.isBlank()) {
@@ -33,14 +37,29 @@ public record McpServerConfig(
         args = args == null ? List.of() : List.copyOf(args);
         env = env == null ? Map.of() : Map.copyOf(env);
         excludeTools = excludeTools == null ? List.of() : List.copyOf(excludeTools);
+        volumes = volumes == null ? List.of() : List.copyOf(volumes);
         timeoutSeconds = timeoutSeconds <= 0 ? 20 : timeoutSeconds;
         namespace = namespace == null || namespace.isBlank() ? "collision" : namespace.strip();
+        for (String volume : volumes) {
+            if (volume == null || !volume.matches(NAMED_VOLUME)) {
+                throw new IllegalArgumentException("Недопустимый volume у сервера " + name
+                        + ": " + volume + " (разрешён только named volume имя:/путь)");
+            }
+        }
         if ("docker".equals(runner) && (image == null || image.isBlank())) {
             throw new IllegalArgumentException("Для docker-сервера не задан образ: " + name);
         }
         if ("stdio".equals(runner) && (command == null || command.isBlank())) {
             throw new IllegalArgumentException("Для stdio-сервера не задана команда: " + name);
         }
+    }
+
+    /** Конфиг без volumes: для stdio, тестов и старых вызовов. */
+    public McpServerConfig(String name, String runner, String image, String command,
+                           List<String> args, Map<String, String> env, int timeoutSeconds,
+                           String namespace, List<String> excludeTools, boolean enabled) {
+        this(name, runner, image, command, args, env, timeoutSeconds, namespace,
+                excludeTools, enabled, List.of());
     }
 
     public boolean excludes(String toolName) {

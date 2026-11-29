@@ -352,3 +352,50 @@ html, body {
 @media (max-width: 1100px) {
   #app { grid-template-columns: 240px minmax(0, 1fr) 300px; }
 }
+
+/* ---------- планировщик ---------- */
+
+.schedule-panel { padding: 8px; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 10px; }
+.schedule-panel .panel-head { margin-bottom: 6px; }
+.schedule-panel .link { font-size: 10.5px; }
+#schedule-state { text-transform: none; font-weight: 400; letter-spacing: 0; }
+.schedule-list { display: flex; flex-direction: column; gap: 4px; max-height: 190px; overflow: auto; }
+.schedule-row {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left;
+  padding: 6px 7px; border: 1px solid transparent; border-radius: 8px;
+  background: rgba(148, 163, 184, .06); color: var(--body); cursor: pointer;
+}
+.schedule-row:hover { border-color: var(--accent-dim); background: rgba(96, 165, 250, .08); }
+.schedule-row-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.schedule-title { color: var(--ink); font-size: 12px; font-weight: 600; }
+.schedule-next { color: var(--warm); font-size: 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.schedule-meta { color: var(--muted); font-size: 10px; }
+.schedule-last { color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.schedule-last.error { color: var(--danger); }
+.schedule-summary {
+  margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border);
+  font-size: 10px; line-height: 1.4; max-height: 60px; overflow: hidden;
+}
+.modal-card-narrow { width: min(420px, 94vw); }
+.schedule-form { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 16px; }
+.schedule-form label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 11px; }
+.schedule-form input {
+  background: rgba(15, 23, 42, .7); border: 1px solid var(--border); border-radius: 8px;
+  color: var(--ink); padding: 7px 9px; font: inherit;
+}
+.schedule-form input:focus { outline: none; border-color: var(--accent-dim); }
+.form-error { color: var(--danger); font-size: 11px; min-height: 14px; }
+.form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.form-actions button {
+  border: 1px solid var(--border); background: rgba(148, 163, 184, .08);
+  color: var(--ink); border-radius: 8px; padding: 6px 12px; cursor: pointer;
+}
+.form-actions button:hover { border-color: var(--accent-dim); }
+.form-actions button.primary, #schedule-save { border-color: var(--accent-dim); color: var(--accent); }
+.danger { color: var(--danger) !important; }
+.schedule-runs { overflow: auto; padding: 8px 12px 14px; font-size: 11px; }
+.run-row { display: grid; grid-template-columns: 58px 74px 48px 1fr; gap: 8px; padding: 4px 2px; border-bottom: 1px solid rgba(148, 163, 184, .08); }
+.run-row .ok { color: var(--ok, #34d399); }
+.run-row .error { color: var(--danger); }
+.run-detail { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-summary { color: var(--ink); font-size: 11px; padding: 6px 2px; border-bottom: 1px dashed var(--border); }

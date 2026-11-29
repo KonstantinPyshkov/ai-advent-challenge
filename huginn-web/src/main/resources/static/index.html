@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Huginn</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563eb'/%3E%3Ctext x='32' y='43' font-family='Helvetica,Arial' font-size='30' font-weight='700' fill='white' text-anchor='middle'%3EH%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="/styles.css?v=day16">
+<link rel="stylesheet" href="/styles.css?v=day18">
 </head>
 <body>
 <div id="app">
@@ -30,6 +30,16 @@
       </dl>
       <div id="stat-totals" class="totals">—</div>
     </div>
+
+    <section class="panel schedule-panel" id="schedule">
+      <div class="panel-head">
+        <span class="panel-title">Планировщик <span id="schedule-state" class="muted"></span></span>
+        <button id="schedule-add" class="link" type="button" title="Добавить задачу">+ задача</button>
+      </div>
+      <div id="schedule-empty" class="muted">задач нет</div>
+      <div id="schedule-list" class="schedule-list"></div>
+      <div id="schedule-summary" class="schedule-summary muted"></div>
+    </section>
 
     <button id="new-chat" type="button">+ Новый чат</button>
     <div id="session-list" class="session-list"></div>
@@ -100,6 +110,39 @@
   </div>
 </div>
 
-<script src="/app.js?v=day16"></script>
+<div id="schedule-form-modal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-card modal-card-narrow">
+    <div class="modal-head">
+      <span>Новый планировщик</span>
+      <button id="schedule-form-close" class="modal-close" type="button" aria-label="Закрыть">×</button>
+    </div>
+    <div class="schedule-form">
+      <label>Название<input id="schedule-title" type="text" maxlength="120"></label>
+      <label>Пара<input id="schedule-pair" type="text" placeholder="ETHUSD"></label>
+      <label>Сбор, сек<input id="schedule-collect" type="number" min="5" step="1"></label>
+      <label>Сводка, сек<input id="schedule-summary-seconds" type="number" min="5" step="1"></label>
+      <div id="schedule-error" class="form-error"></div>
+      <div class="form-actions">
+        <button id="schedule-cancel" type="button">Отмена</button>
+        <button id="schedule-save" type="button">Сохранить</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="schedule-runs-modal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <span id="schedule-runs-title">Журнал планировщика</span>
+      <div class="panel-actions">
+        <button id="schedule-delete" class="link danger" type="button">Удалить</button>
+        <button id="schedule-runs-close" class="modal-close" type="button" aria-label="Закрыть">×</button>
+      </div>
+    </div>
+    <div id="schedule-run-rows" class="schedule-runs"></div>
+  </div>
+</div>
+
+<script src="/app.js?v=day18"></script>
 </body>
 </html>

@@ -6,10 +6,16 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
 import ru.pyshkov.huginn.agent.AgentService;
 import ru.pyshkov.huginn.agent.InMemoryConversationStore;
+import ru.pyshkov.huginn.agent.jobs.JobRegistry;
+import ru.pyshkov.huginn.agent.jobs.QuoteMonitorJob;
+import ru.pyshkov.huginn.agent.jobs.ScheduleConfig;
+import ru.pyshkov.huginn.agent.jobs.ScheduleService;
+import ru.pyshkov.huginn.agent.jobs.ScheduleStore;
 import ru.pyshkov.huginn.agent.store.SqliteConversationStore;
 import ru.pyshkov.huginn.agent.store.SqliteInvariantStore;
 import ru.pyshkov.huginn.agent.store.SqliteMemoryStore;
 import ru.pyshkov.huginn.agent.store.SqliteProfileStore;
+import ru.pyshkov.huginn.agent.store.SqliteScheduleStore;
 import ru.pyshkov.huginn.agent.store.SqliteTaskStore;
 import ru.pyshkov.huginn.agent.model.DeepSeekKeyResolver;
 import ru.pyshkov.huginn.agent.model.DeepSeekModelPort;
@@ -34,6 +40,7 @@ import ru.pyshkov.huginn.agent.tool.TaskSurveyTool;
 import ru.pyshkov.huginn.agent.tool.TaskTransitionTool;
 import ru.pyshkov.huginn.agent.catalog.ToolBinding;
 import ru.pyshkov.huginn.agent.catalog.ToolCatalog;
+import ru.pyshkov.huginn.agent.catalog.ToolInvoker;
 import ru.pyshkov.huginn.agent.model.RecordingModelPort;
 import ru.pyshkov.huginn.mcp.McpServerConfig;
 import ru.pyshkov.huginn.mcp.McpServerRegistry;
@@ -109,6 +116,36 @@ public class HuginnApplication {
         McpServerRegistry registry = new McpServerRegistry(configs);
         registry.startAll();
         return registry;
+    }
+
+    @Bean
+    ToolInvoker toolInvoker() {
+        return new ToolInvoker();
+    }
+
+    @Bean
+    ScheduleStore scheduleStore(@Value("${huginn.db-path:./data/huginn.db}") String dbPath) {
+        return new SqliteScheduleStore(dbPath);
+    }
+
+    @Bean
+    ScheduleConfig scheduleConfig(
+            @Value("${huginn.schedule-config:./config/scheduler.json}") String configPath) {
+        return ScheduleConfig.load(Path.of(configPath));
+    }
+
+    @Bean
+    JobRegistry jobRegistry() {
+        return new JobRegistry(List.of(new QuoteMonitorJob()));
+    }
+
+    /** Планировщик стартует вместе с приложением и останавливается при выходе. */
+    @Bean(initMethod = "start", destroyMethod = "stop")
+    ScheduleService scheduleService(ScheduleStore store, ScheduleConfig config,
+                                    JobRegistry jobs, ToolCatalog catalog,
+                                    ToolInvoker invoker) {
+        return new ScheduleService(store, config, jobs, catalog, invoker,
+                java.time.Clock.systemDefaultZone());
     }
 
     @Bean

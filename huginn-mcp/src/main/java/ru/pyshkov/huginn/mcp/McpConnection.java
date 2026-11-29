@@ -89,6 +89,10 @@ public final class McpConnection implements AutoCloseable {
                 args.add("-e");
                 args.add(key + "=" + value);
             });
+            for (String volume : config.volumes()) {
+                args.add("-v");
+                args.add(volume);
+            }
             args.add(config.image());
             return ServerParameters.builder("docker").args(args).build();
         }

@@ -13,6 +13,9 @@ const state = {
   feed: [],
   feedMode: 'tools',
   toolCards: new Map(),
+  schedules: null,
+  scheduleOpenId: null,
+  scheduleRefresh: null,
   stats: { turns: 0, steps: 0, prompt: 0, completion: 0, tps: null, lastTotal: 0,
            cached: 0, cachePercent: null, history: 0 },
   contextLimit: 0
@@ -561,6 +564,171 @@ function markPending(id, pending) {
   if (card && pending) card.querySelector('.tool-status').textContent = '…';
 }
 
+/* ---------------- планировщик ---------------- */
+
+function clockTime(value) {
+  return value ? new Date(value).toLocaleTimeString('ru-RU', {
+    hour: '2-digit', minute: '2-digit', second: '2-digit'
+  }) : '—';
+}
+
+function nextLabel(value) {
+  if (!value) return 'запуск…';
+  const left = Math.max(0, Math.round((new Date(value).getTime() - Date.now()) / 1000));
+  return `через ${left} с`;
+}
+
+function parseDetail(run) {
+  if (!run || !run.detailJson) return {};
+  try {
+    return JSON.parse(run.detailJson);
+  } catch (e) {
+    return {};
+  }
+}
+
+async function loadSchedules() {
+  try {
+    state.schedules = await api('/api/schedules');
+    renderSchedules();
+  } catch (e) {
+    $('schedule-state').textContent = 'нет связи';
+  }
+}
+
+function renderSchedules() {
+  const data = state.schedules;
+  if (!data) return;
+  $('schedule-state').textContent = data.enabled ? 'работает' : 'выключен';
+  const tasks = data.tasks || [];
+  $('schedule-empty').classList.toggle('hidden', tasks.length > 0);
+  const list = $('schedule-list');
+  list.innerHTML = '';
+  let latest = null;
+  for (const task of tasks) {
+    const last = task.lastRun ? parseDetail(task.lastRun) : {};
+    const summary = task.lastSummary ? parseDetail(task.lastSummary) : null;
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'schedule-row';
+    row.dataset.id = task.id;
+    const failed = task.lastRun && task.lastRun.status === 'ERROR';
+    row.innerHTML = `
+      <span class="schedule-row-top">
+        <span class="schedule-title">${escapeHtml(task.title || task.pairLabel || task.pair)}</span>
+        <span class="schedule-next">${task.nextRunAt ? clockTime(task.nextRunAt) + ' · ' + nextLabel(task.nextRunAt) : 'запуск…'}</span>
+      </span>
+      <span class="schedule-meta">каждые ${task.collectIntervalSeconds} с · сборов ${task.collectCount} · сводок ${task.summaryCount}${task.errorCount ? ' · ошибок ' + task.errorCount : ''}</span>
+      <span class="schedule-last ${failed ? 'error' : ''}">${escapeHtml(failed ? (last.error || 'ошибка запуска') : (summary && summary.text ? summary.text : 'сводки ещё нет'))}</span>`;
+    row.addEventListener('click', () => openScheduleRuns(task.id));
+    list.appendChild(row);
+    if (task.lastSummary && (!latest || task.lastSummary.id > latest.lastSummary.id)) latest = task;
+  }
+  const line = $('schedule-summary');
+  if (latest) {
+    const summary = parseDetail(latest.lastSummary);
+    line.textContent = summary.text || '';
+  } else {
+    line.textContent = tasks.length ? 'сводка появится по расписанию' : '';
+  }
+}
+
+function openScheduleForm() {
+  const defaults = (state.schedules && state.schedules.defaults) || {};
+  $('schedule-title').value = '';
+  $('schedule-pair').value = defaults.pair || 'ETHUSD';
+  $('schedule-collect').value = defaults.collectSeconds || 30;
+  $('schedule-summary-seconds').value = defaults.summarySeconds || 120;
+  $('schedule-error').textContent = '';
+  $('schedule-form-modal').classList.remove('hidden');
+  $('schedule-title').focus();
+}
+
+async function saveSchedule() {
+  const body = {
+    title: $('schedule-title').value.trim(),
+    pair: $('schedule-pair').value.trim(),
+    collectIntervalSeconds: Number($('schedule-collect').value),
+    summaryIntervalSeconds: Number($('schedule-summary-seconds').value)
+  };
+  try {
+    await api('/api/schedules', { method: 'POST', body: JSON.stringify(body) });
+    $('schedule-form-modal').classList.add('hidden');
+    await loadSchedules();
+  } catch (e) {
+    $('schedule-error').textContent = e.message;
+  }
+}
+
+async function openScheduleRuns(id) {
+  state.scheduleOpenId = id;
+  $('schedule-runs-modal').classList.remove('hidden');
+  await refreshScheduleRuns();
+  if (state.scheduleRefresh) clearInterval(state.scheduleRefresh);
+  state.scheduleRefresh = setInterval(refreshScheduleRuns, 2000);
+}
+
+function closeScheduleRuns() {
+  state.scheduleOpenId = null;
+  $('schedule-runs-modal').classList.add('hidden');
+  if (state.scheduleRefresh) {
+    clearInterval(state.scheduleRefresh);
+    state.scheduleRefresh = null;
+  }
+}
+
+async function refreshScheduleRuns() {
+  const id = state.scheduleOpenId;
+  if (!id) return;
+  let runs = [];
+  try {
+    runs = await api(`/api/schedules/${id}/runs?limit=20`);
+  } catch (e) {
+    runs = [];
+  }
+  const task = ((state.schedules && state.schedules.tasks) || []).find((item) => item.id === id);
+  $('schedule-runs-title').textContent = task
+    ? `Журнал · ${task.pairLabel || task.pair}` : 'Журнал планировщика';
+  const box = $('schedule-run-rows');
+  box.innerHTML = '';
+  if (!runs.length) {
+    box.textContent = 'запусков ещё нет';
+    return;
+  }
+  for (const run of runs) {
+    const detail = parseDetail(run);
+    if (run.kind === 'SUMMARY' && detail.text) {
+      const summary = document.createElement('div');
+      summary.className = 'run-summary';
+      summary.textContent = `${clockTime(run.finishedAt)} · ${detail.text}`;
+      box.appendChild(summary);
+      continue;
+    }
+    const row = document.createElement('div');
+    row.className = 'run-row';
+    const line = run.kind === 'COLLECT'
+      ? `monitor · ${run.toolName} → save_quote · ${detail.last || '—'} · total ${detail.total == null ? '—' : detail.total}`
+      : (detail.error || 'сводка');
+    row.innerHTML = `<span>${clockTime(run.finishedAt)}</span>
+      <span>${run.kind === 'COLLECT' ? 'сбор' : 'сводка'}</span>
+      <span class="${run.status === 'OK' ? 'ok' : 'error'}">${run.status === 'OK' ? 'ok' : 'ошибка'}</span>
+      <span class="run-detail">${escapeHtml(line)}</span>`;
+    box.appendChild(row);
+  }
+}
+
+async function deleteSchedule() {
+  const id = state.scheduleOpenId;
+  if (!id) return;
+  try {
+    await api(`/api/schedules/${id}`, { method: 'DELETE' });
+    closeScheduleRuns();
+    await loadSchedules();
+  } catch (e) {
+    $('schedule-runs-title').textContent = 'Не удалось удалить: ' + e.message;
+  }
+}
+
 /* ---------------- boot ---------------- */
 
 async function loadHealth() {
@@ -606,6 +774,18 @@ function bind() {
     await api(`/api/mcp/${name}/reconnect`, { method: 'POST' });
     await loadMcp();
   });
+  $('schedule-add').addEventListener('click', openScheduleForm);
+  $('schedule-form-close').addEventListener('click', () => $('schedule-form-modal').classList.add('hidden'));
+  $('schedule-cancel').addEventListener('click', () => $('schedule-form-modal').classList.add('hidden'));
+  $('schedule-save').addEventListener('click', saveSchedule);
+  $('schedule-form-modal').addEventListener('click', (event) => {
+    if (event.target === $('schedule-form-modal')) $('schedule-form-modal').classList.add('hidden');
+  });
+  $('schedule-runs-close').addEventListener('click', closeScheduleRuns);
+  $('schedule-delete').addEventListener('click', deleteSchedule);
+  $('schedule-runs-modal').addEventListener('click', (event) => {
+    if (event.target === $('schedule-runs-modal')) closeScheduleRuns();
+  });
 }
 
 async function boot() {
@@ -618,6 +798,7 @@ async function boot() {
   renderConfig();
   updateSummary();
   await loadMcp();
+  await loadSchedules();
   await loadSessions();
   await loadHealth();
   const compatible = state.sessions.find(isCompatible);
@@ -627,6 +808,7 @@ async function boot() {
     await createSession();
   }
   setInterval(loadHealth, 20000);
+  setInterval(loadSchedules, 1000);
 }
 
 document.addEventListener('DOMContentLoaded', boot);
