@@ -3,7 +3,7 @@ package ru.pyshkov.huginn.agent;
 import ru.pyshkov.huginn.agent.runtime.DefaultAgentRuntime;
 import ru.pyshkov.huginn.agent.runtime.InvariantService;
 import ru.pyshkov.huginn.agent.store.SqliteInvariantStore;
-import ru.pyshkov.huginn.agent.tool.ToolRegistry;
+import ru.pyshkov.huginn.agent.catalog.ToolCatalog;
 import ru.pyshkov.huginn.core.AgentEvent;
 import ru.pyshkov.huginn.core.AgentLimits;
 import ru.pyshkov.huginn.core.AgentSession;
@@ -88,7 +88,7 @@ public final class InvariantRuntimeSelfTest {
 
             FakeModel model = new FakeModel("Берём PostgreSQL: он удобнее для пилота.");
             DefaultAgentRuntime runtime = new DefaultAgentRuntime(
-                    model, new ToolRegistry(List.of()),
+                    model, ToolCatalog.ofLocal(List.of()),
                     Clock.fixed(Instant.parse("2026-11-21T17:00:00Z"), ZoneOffset.UTC),
                     "Ты Huginn.", AgentSettings.defaults(),
                     null, null, null, service);
@@ -138,7 +138,7 @@ public final class InvariantRuntimeSelfTest {
                             + "Второе предложение.\n```java\nlong x = 1;\n```\n"
                             + "Третье предложение. Четвёртое предложение.");
             DefaultAgentRuntime shortRuntime = new DefaultAgentRuntime(
-                    longModel, new ToolRegistry(List.of()),
+                    longModel, ToolCatalog.ofLocal(List.of()),
                     Clock.fixed(Instant.parse("2026-11-21T17:00:00Z"), ZoneOffset.UTC),
                     "Ты Huginn.", AgentSettings.defaults(),
                     null, null, null, service, 40);
@@ -161,7 +161,7 @@ public final class InvariantRuntimeSelfTest {
 
             DefaultAgentRuntime blockedShortRuntime = new DefaultAgentRuntime(
                     new FakeModel("Берём PostgreSQL: он удобнее для пилота."),
-                    new ToolRegistry(List.of()),
+                    ToolCatalog.ofLocal(List.of()),
                     Clock.fixed(Instant.parse("2026-11-21T17:00:00Z"), ZoneOffset.UTC),
                     "Ты Huginn.", AgentSettings.defaults(),
                     null, null, null, service, 40);

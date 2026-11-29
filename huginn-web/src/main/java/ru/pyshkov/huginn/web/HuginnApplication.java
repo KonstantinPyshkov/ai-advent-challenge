@@ -32,7 +32,15 @@ import ru.pyshkov.huginn.agent.tool.TaskPlanTool;
 import ru.pyshkov.huginn.agent.tool.TaskResultTool;
 import ru.pyshkov.huginn.agent.tool.TaskSurveyTool;
 import ru.pyshkov.huginn.agent.tool.TaskTransitionTool;
+import ru.pyshkov.huginn.agent.catalog.ToolBinding;
+import ru.pyshkov.huginn.agent.catalog.ToolCatalog;
+import ru.pyshkov.huginn.agent.model.RecordingModelPort;
+import ru.pyshkov.huginn.mcp.McpServerConfig;
+import ru.pyshkov.huginn.mcp.McpServerRegistry;
+import ru.pyshkov.huginn.mcp.McpServersLoader;
 import ru.pyshkov.huginn.agent.tool.ToolRegistry;
+import ru.pyshkov.huginn.core.ToolPort;
+import java.util.ArrayList;
 import ru.pyshkov.huginn.core.AgentRuntime;
 import ru.pyshkov.huginn.core.AgentSettings;
 import ru.pyshkov.huginn.core.ConversationStore;
@@ -77,12 +85,39 @@ public class HuginnApplication {
         ));
     }
 
+    /** Локальные инструменты, инструменты задачи и MCP-серверы. */
     @Bean
-    ModelPort modelPort(
+    ToolCatalog toolCatalog(ToolRegistry registry, McpServerRegistry mcp) {
+        List<ToolBinding> bindings = new ArrayList<>();
+        for (ToolPort tool : registry.ports()) {
+            String name = tool.spec().name();
+            bindings.add(name.startsWith("task_")
+                    ? ToolBinding.task(tool)
+                    : ToolBinding.local(tool));
+        }
+        for (McpServerRegistry.McpTool tool : mcp.tools()) {
+            bindings.add(ToolBinding.mcp(tool.adapter(), tool.server()));
+        }
+        return new ToolCatalog(bindings, mcp::statusBlock);
+    }
+
+    /** MCP-серверы поднимаются при старте и закрываются при остановке. */
+    @Bean(destroyMethod = "close")
+    McpServerRegistry mcpServerRegistry(
+            @Value("${huginn.mcp-config:./config/mcp-servers.json}") String configPath) {
+        List<McpServerConfig> configs = McpServersLoader.load(Path.of(configPath));
+        McpServerRegistry registry = new McpServerRegistry(configs);
+        registry.startAll();
+        return registry;
+    }
+
+    @Bean
+    RecordingModelPort modelPort(
             @Value("${huginn.provider:ollama}") String provider,
             @Value("${huginn.ollama-url:http://127.0.0.1:11434}") String ollamaUrl,
             @Value("${huginn.deepseek-url:https://api.deepseek.com}") String deepSeekUrl,
             @Value("${huginn.deepseek-key:}") String deepSeekKey,
+            @Value("${huginn.requests-dir:data/requests}") String requestsDir,
             @Value("${huginn.reasoning-level:2}") int reasoningLevel,
             @Value("${huginn.deepseek-reasoning-effort:}") String deepSeekReasoning,
             @Value("${huginn.model:qwen3.5:9b-mlx}") String model,
@@ -92,12 +127,16 @@ public class HuginnApplication {
         if ("deepseek".equalsIgnoreCase(provider)) {
             String effort = deepSeekReasoning == null || deepSeekReasoning.isBlank()
                     ? reasoningEffort(reasoningLevel) : deepSeekReasoning;
-            return new DeepSeekModelPort(
-                    deepSeekUrl, model, DeepSeekKeyResolver.resolve(deepSeekKey),
-                    Duration.ofSeconds(300), effort);
+            return new RecordingModelPort(
+                    new DeepSeekModelPort(deepSeekUrl, model,
+                            DeepSeekKeyResolver.resolve(deepSeekKey),
+                            Duration.ofSeconds(300), effort),
+                    Path.of(requestsDir), 20);
         }
-        return new OllamaModelPort(
-                ollamaUrl, model, Duration.ofSeconds(300), think, contextLimit, numCtx);
+        return new RecordingModelPort(
+                new OllamaModelPort(ollamaUrl, model, Duration.ofSeconds(300), think,
+                        contextLimit, numCtx),
+                Path.of(requestsDir), 20);
     }
 
     @Bean
@@ -178,7 +217,7 @@ public class HuginnApplication {
     }
 
     @Bean
-    AgentRuntime agentRuntime(ModelPort model, ToolRegistry tools, AgentSettings settings,
+    AgentRuntime agentRuntime(ModelPort model, ToolCatalog tools, AgentSettings settings,
                               MemoryService memory, ProfileService profile,
                               TaskService tasks, InvariantService invariants,
                               @Value("${huginn.max-answer-chars:500}") int maxAnswerChars,

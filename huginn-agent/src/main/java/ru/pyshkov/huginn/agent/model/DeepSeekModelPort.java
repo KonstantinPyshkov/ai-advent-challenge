@@ -133,11 +133,12 @@ public final class DeepSeekModelPort implements ModelPort {
                     JsonNode choice = root.path("choices").path(0);
                     JsonNode delta = choice.path("delta");
                     String reasoning = delta.path("reasoning_content").asText("");
-                    if (!reasoning.isBlank()) {
+                    if (!reasoning.isEmpty()) {
                         events.accept(new AgentEvent.ReasoningDelta(reasoning));
                     }
                     String text = delta.path("content").asText("");
-                    if (!text.isBlank()) {
+                    // Пробел может прийти отдельной дельтой: isBlank() его съедал.
+                    if (!text.isEmpty()) {
                         content.append(text);
                         events.accept(new AgentEvent.ModelDelta(text));
                     }

@@ -42,12 +42,27 @@ public final class CalculatorTool implements ToolPort {
             return new ToolResult(null, spec.name(), "Ошибка: expression пустой", true);
         }
         try {
-            double value = new Parser(expression).parse();
+            double value = new Parser(normalize(expression)).parse();
             String result = BigDecimal.valueOf(value).stripTrailingZeros().toPlainString();
             return new ToolResult(null, spec.name(), result, false);
         } catch (RuntimeException e) {
             return new ToolResult(null, spec.name(), "Ошибка: " + e.getMessage(), true);
         }
+    }
+
+    /**
+     * Приводит запись к виду, который понимает парсер: знак умножения,
+     * десятичная запятая и пробелы в числах больше не ломают вычисление.
+     */
+    static String normalize(String expression) {
+        if (expression == null) {
+            return "";
+        }
+        return expression
+                .replace('×', '*')
+                .replace('÷', '/')
+                .replace(',', '.')
+                .replaceAll("\\s+", "");
     }
 
     private static final class Parser {

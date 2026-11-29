@@ -2,7 +2,7 @@ package ru.pyshkov.huginn.agent;
 
 import ru.pyshkov.huginn.agent.runtime.DefaultAgentRuntime;
 import ru.pyshkov.huginn.agent.tool.CalculatorTool;
-import ru.pyshkov.huginn.agent.tool.ToolRegistry;
+import ru.pyshkov.huginn.agent.catalog.ToolCatalog;
 import ru.pyshkov.huginn.core.AgentEvent;
 import ru.pyshkov.huginn.core.AgentLimits;
 import ru.pyshkov.huginn.core.AgentMessage;
@@ -26,7 +26,7 @@ public final class AgentRuntimeSelfTest {
 
     public static void main(String[] args) {
         DefaultAgentRuntime runtime = new DefaultAgentRuntime(
-                new FakeModel(), new ToolRegistry(List.of(new CalculatorTool())));
+                new FakeModel(), ToolCatalog.ofLocal(List.of(new CalculatorTool())));
         AgentSession session = new AgentSession(
                 "s", "test", Mode.LOCAL, "fake", "full",
                 List.of(), java.util.Map.of(), null, 0, AgentLimits.defaults(),

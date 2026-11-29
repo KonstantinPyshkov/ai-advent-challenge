@@ -6,10 +6,10 @@ MVN="${MVN:-}"
 if [ -z "$MVN" ]; then
   if command -v mvn >/dev/null 2>&1; then MVN="mvn"; elif [ -x /opt/homebrew/bin/mvn ]; then MVN="/opt/homebrew/bin/mvn"; else echo "Maven не найден" >&2; exit 1; fi
 fi
-"$MVN" -q -Dmaven.repo.local="$ROOT/.m2repo" -pl huginn-agent -am test-compile
+"$MVN" -q -Dmaven.repo.local="$ROOT/.m2repo" -pl huginn-agent,huginn-mcp -am test-compile
 JACKSON_CP="$(find "$ROOT/.m2repo/com/fasterxml/jackson" -name '*.jar' | paste -sd: -)"
 SQLITE_CP="$(find "$ROOT/.m2repo/org/xerial" -name '*.jar' | paste -sd: -)"
-CP="huginn-core/target/classes:huginn-agent/target/classes:huginn-agent/target/test-classes:$JACKSON_CP:$SQLITE_CP"
+CP="huginn-core/target/classes:huginn-agent/target/classes:huginn-agent/target/test-classes:huginn-mcp/target/classes:huginn-mcp/target/test-classes:$JACKSON_CP:$SQLITE_CP"
 java -cp "$CP" ru.pyshkov.huginn.agent.AgentRuntimeSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.SqliteStoreSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.TokenStatsSelfTest
@@ -30,4 +30,9 @@ java -cp "$CP" ru.pyshkov.huginn.agent.InvariantServiceSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.runtime.InvariantGuardSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.InvariantRuntimeSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.InvariantLifecycleSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.catalog.ToolCatalogSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.catalog.ToolInvokerSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.tool.CalculatorToolSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.ShortAnswerMarkupSelfTest
+java -cp "$CP" ru.pyshkov.huginn.mcp.McpServersLoaderSelfTest
 echo "HUGINN_TESTS_OK"

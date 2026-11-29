@@ -23,6 +23,7 @@
     <modules>
         <module>huginn-core</module>
         <module>huginn-agent</module>
+        <module>huginn-mcp</module>
         <module>huginn-web</module>
     </modules>
 

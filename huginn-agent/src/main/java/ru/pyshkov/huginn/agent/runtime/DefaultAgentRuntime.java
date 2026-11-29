@@ -1,6 +1,8 @@
 package ru.pyshkov.huginn.agent.runtime;
 
-import ru.pyshkov.huginn.agent.tool.ToolRegistry;
+import ru.pyshkov.huginn.agent.catalog.ToolBinding;
+import ru.pyshkov.huginn.agent.catalog.ToolCatalog;
+import ru.pyshkov.huginn.agent.catalog.ToolInvoker;
 import ru.pyshkov.huginn.core.AgentEvent;
 import ru.pyshkov.huginn.core.AgentMessage;
 import ru.pyshkov.huginn.core.AgentRuntime;
@@ -36,6 +38,12 @@ public final class DefaultAgentRuntime implements AgentRuntime {
             Используй инструменты для времени, арифметики, времени в городе и,
             если включён режим задачи, для работы с её состоянием.
             Не выдумывай время, города, вычисления и результаты инструментов.
+            Любую арифметику выполняй только через инструмент calculator,
+            даже сложение и умножение: не считай в уме.
+            Курсы из инструмента get_rate называй «курс ЦБ РФ на <дата>»,
+            а не «курс ЦБ США» и не «курс доллара США».
+            Если спрашивают, какие инструменты доступны, перечисли их имена
+            через запятую без пояснений и без разбивки на группы.
             Если инструмент вернул ошибку, сообщи об этом пользователю.
             Если включён режим задачи, его этап, шаг и ожидаемое действие даны
             в системном блоке состояния задачи. Заполняй анкету только явными
@@ -73,7 +81,8 @@ public final class DefaultAgentRuntime implements AgentRuntime {
     }
 
     private final ModelPort model;
-    private final ToolRegistry tools;
+    private final ToolCatalog tools;
+    private final ToolInvoker invoker = new ToolInvoker();
     private final Clock clock;
     private final String systemPrompt;
     private final AgentSettings settings;
@@ -83,66 +92,66 @@ public final class DefaultAgentRuntime implements AgentRuntime {
     private final InvariantService invariants;
     private final int maxAnswerChars;
 
-    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools) {
+    public DefaultAgentRuntime(ModelPort model, ToolCatalog tools) {
         this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT,
                 AgentSettings.defaults());
     }
 
-    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock) {
+    public DefaultAgentRuntime(ModelPort model, ToolCatalog tools, Clock clock) {
         this(model, tools, clock, DEFAULT_SYSTEM_PROMPT, AgentSettings.defaults());
     }
 
-    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, AgentSettings settings) {
+    public DefaultAgentRuntime(ModelPort model, ToolCatalog tools, AgentSettings settings) {
         this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT, settings, null);
     }
 
-    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, AgentSettings settings,
+    public DefaultAgentRuntime(ModelPort model, ToolCatalog tools, AgentSettings settings,
                                MemoryService memory) {
         this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT, settings, memory);
     }
 
-    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, AgentSettings settings,
+    public DefaultAgentRuntime(ModelPort model, ToolCatalog tools, AgentSettings settings,
                                MemoryService memory, ProfileService profile) {
         this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT, settings,
                 memory, profile, null);
     }
 
-    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, AgentSettings settings,
+    public DefaultAgentRuntime(ModelPort model, ToolCatalog tools, AgentSettings settings,
                                MemoryService memory, ProfileService profile, TaskService tasks) {
         this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT, settings,
                 memory, profile, tasks);
     }
 
-    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
+    public DefaultAgentRuntime(ModelPort model, ToolCatalog tools, Clock clock,
                                String systemPrompt) {
         this(model, tools, clock, systemPrompt, AgentSettings.defaults());
     }
 
-    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
+    public DefaultAgentRuntime(ModelPort model, ToolCatalog tools, Clock clock,
                                String systemPrompt, AgentSettings settings) {
         this(model, tools, clock, systemPrompt, settings, null);
     }
 
-    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
+    public DefaultAgentRuntime(ModelPort model, ToolCatalog tools, Clock clock,
                                String systemPrompt, AgentSettings settings,
                                MemoryService memory) {
         this(model, tools, clock, systemPrompt, settings, memory, null);
     }
 
-    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
+    public DefaultAgentRuntime(ModelPort model, ToolCatalog tools, Clock clock,
                                String systemPrompt, AgentSettings settings,
                                MemoryService memory, ProfileService profile) {
         this(model, tools, clock, systemPrompt, settings, memory, profile, null);
     }
 
-    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
+    public DefaultAgentRuntime(ModelPort model, ToolCatalog tools, Clock clock,
                                String systemPrompt, AgentSettings settings,
                                MemoryService memory, ProfileService profile,
                                TaskService tasks) {
         this(model, tools, clock, systemPrompt, settings, memory, profile, tasks, null);
     }
 
-    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
+    public DefaultAgentRuntime(ModelPort model, ToolCatalog tools, Clock clock,
                                String systemPrompt, AgentSettings settings,
                                MemoryService memory, ProfileService profile,
                                TaskService tasks, InvariantService invariants) {
@@ -150,7 +159,7 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                 invariants, 0);
     }
 
-    public DefaultAgentRuntime(ModelPort model, ToolRegistry tools, Clock clock,
+    public DefaultAgentRuntime(ModelPort model, ToolCatalog tools, Clock clock,
                                String systemPrompt, AgentSettings settings,
                                MemoryService memory, ProfileService profile,
                                TaskService tasks, InvariantService invariants,
@@ -240,6 +249,12 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                             null, Instant.now(clock)));
                 }
             }
+            String toolStatus = tools.statusBlock();
+            if (!toolStatus.isBlank()) {
+                context.add(new AgentMessage(
+                        "tools-status", Role.SYSTEM, toolStatus, List.of(), null, null,
+                        null, Instant.now(clock)));
+            }
 
             int limit = model.descriptor().contextLimit() == null
                     ? 0 : model.descriptor().contextLimit();
@@ -248,8 +263,10 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                 events.accept(new AgentEvent.ContextWarning(estimated, limit));
             }
 
+            boolean taskEnabled = tasks != null && tasks.isEnabled(session.id());
             ChatCommand command = new ChatCommand(
-                    context, tools.specs(), settings.temperature(), settings.maxOutputTokens(), false, List.of(), "chat");
+                    context, tools.specs(taskEnabled), settings.temperature(),
+                    settings.maxOutputTokens(), false, List.of(), "chat");
             ChatResult result;
             try {
                 result = model.chat(command, events);
@@ -304,7 +321,7 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                     throw new IllegalStateException("Превышен лимит вызовов инструментов");
                 }
                 events.accept(new AgentEvent.ToolCallRequested(call));
-                ToolResult toolResult = execute(call, session.id(), userMessage);
+                ToolResult toolResult = execute(call, session, userMessage);
                 events.accept(new AgentEvent.ToolResultReady(toolResult));
                 messages.add(new AgentMessage(
                         UUID.randomUUID().toString(), Role.TOOL,
@@ -346,25 +363,24 @@ public final class DefaultAgentRuntime implements AgentRuntime {
     private static String stripMarkup(String content) {
         String text = content.replaceAll("(?s)```.*?```", " ");
         text = text.replaceAll("(?m)^#{1,6}\\s*", "");
-        text = text.replace("**", "").replace("__", "");
+        // Модель часто ставит ** без пробела перед числом: «стоит**411366 ₽**».
+        // Заменяем маркеры на пробел, иначе слова слипаются.
+        text = text.replace("**", " ").replace("__", " ");
+        text = text.replaceAll("`([^`]*)`", "$1");
         text = text.replaceAll("\\s+", " ").strip();
         return text.isBlank() ? content : text;
     }
 
-    private ToolResult execute(ToolCall call, String sessionId, String lastUserMessage) {
-        ToolPort tool = tools.find(call.name()).orElse(null);
-        if (tool == null) {
+    private ToolResult execute(ToolCall call, AgentSession session, String lastUserMessage) {
+        ToolBinding binding = tools.find(call.name()).orElse(null);
+        if (binding == null) {
             return new ToolResult(call.id(), call.name(),
                     "Неизвестный инструмент: " + call.name(), true);
         }
-        try {
-            ToolResult result = tool.execute(call.arguments(),
-                    new ToolContext(sessionId, clock, lastUserMessage));
-            return new ToolResult(call.id(), call.name(), result.content(), result.error());
-        } catch (RuntimeException e) {
-            return new ToolResult(call.id(), call.name(),
-                    "Ошибка инструмента: " + e.getMessage(), true);
-        }
+        ToolContext context = new ToolContext(session.id(), clock, lastUserMessage);
+        ToolResult result = invoker.invoke(binding, call.arguments(), context,
+                session.limits().toolTimeout());
+        return new ToolResult(call.id(), call.name(), result.content(), result.error());
     }
 
     private static List<AgentMessage> recentMessages(List<AgentMessage> messages, int windowSize) {

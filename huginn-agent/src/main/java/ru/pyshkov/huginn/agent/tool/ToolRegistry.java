@@ -26,6 +26,10 @@ public final class ToolRegistry {
         return Optional.ofNullable(tools.get(name));
     }
 
+    public List<ToolPort> ports() {
+        return List.copyOf(tools.values());
+    }
+
     public List<ToolSpec> specs() {
         return tools.values().stream().map(ToolPort::spec).toList();
     }

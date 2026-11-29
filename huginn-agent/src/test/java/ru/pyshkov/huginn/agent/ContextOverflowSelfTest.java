@@ -1,7 +1,7 @@
 package ru.pyshkov.huginn.agent;
 
 import ru.pyshkov.huginn.agent.runtime.DefaultAgentRuntime;
-import ru.pyshkov.huginn.agent.tool.ToolRegistry;
+import ru.pyshkov.huginn.agent.catalog.ToolCatalog;
 import ru.pyshkov.huginn.core.AgentEvent;
 import ru.pyshkov.huginn.core.AgentLimits;
 import ru.pyshkov.huginn.core.AgentSession;
@@ -24,7 +24,7 @@ public final class ContextOverflowSelfTest {
     public static void main(String[] args) {
         FakeModel model = new FakeModel();
         DefaultAgentRuntime runtime = new DefaultAgentRuntime(
-                model, new ToolRegistry(List.of()));
+                model, ToolCatalog.ofLocal(List.of()));
         AgentSession session = new AgentSession(
                 "s", "test", Mode.LOCAL, "fake", "full",
                 List.of(), Map.of(), null, 0, AgentLimits.defaults(),

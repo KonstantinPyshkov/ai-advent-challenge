@@ -124,6 +124,11 @@ public class ChatController {
                     data.put("totalTokens", usage.usage().totalTokens());
                     data.put("durationMs", usage.usage().durationMs());
                     data.put("tokensPerSecond", usage.usage().tokensPerSecond());
+                    data.put("cachedTokens", usage.usage().cachedTokens());
+                    Integer prompt = usage.usage().promptTokens();
+                    Integer cached = usage.usage().cachedTokens();
+                    data.put("cacheHitPercent", prompt == null || prompt == 0 || cached == null
+                            ? null : Math.round(1000.0 * cached / prompt) / 10.0);
                 }
                 case AgentEvent.InvariantBlocked blocked -> {
                     name = "invariant_blocked";

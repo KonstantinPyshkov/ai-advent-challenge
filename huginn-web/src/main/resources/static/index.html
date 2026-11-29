@@ -1,61 +1,51 @@
 <!doctype html>
 <html lang="ru">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Huginn</title>
-  <link rel="stylesheet" href="/styles.css?v=day15-memory">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Huginn</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563eb'/%3E%3Ctext x='32' y='43' font-family='Helvetica,Arial' font-size='30' font-weight='700' fill='white' text-anchor='middle'%3EH%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/styles.css?v=day16">
 </head>
 <body>
-<div class="app">
-  <aside class="sidebar">
-    <div class="brand">
-      <div class="brand-mark">H</div>
-      <div>
-        <div class="brand-name">Huginn</div>
-        <div id="brand-sub" class="brand-sub">local agent</div>
-      </div>
-    </div>
-
-    <button id="new-session" class="new-session">+ Новый чат</button>
-
-    <div class="section-label">Чаты</div>
-    <div id="session-scope" class="session-scope"></div>
-    <div id="session-list" class="session-list">
-      <div class="empty-small">Пока нет чатов</div>
-    </div>
-
-    <div class="sidebar-footer">
-      <span id="health-dot" class="dot"></span>
-      <span id="health-text">проверка…</span>
-    </div>
-  </aside>
-
-  <main class="chat">
-    <header class="chat-header">
-      <div class="chat-title-wrap">
-        <button id="sidebar-toggle" class="sidebar-toggle" type="button" title="Скрыть список чатов">☰</button>
-        <div>
-          <div id="chat-title" class="chat-title">Huginn</div>
-          <div id="chat-subtitle" class="chat-subtitle">локальный агент</div>
+<div id="app">
+  <aside id="left">
+    <div id="summary">
+      <div id="brand">Huginn</div>
+      <div id="model-line">—</div>
+      <div class="ctx">
+        <div id="ctx-bar" class="hidden"><div id="ctx-bar-fill"></div></div>
+        <div id="ctx-text">контекст —</div>
+        <div id="ctx-breakdown" class="ctx-breakdown hidden">
+          <div class="bd-row"><span><i class="bd-dot dot-system"></i>система</span><span id="bd-system">—</span></div>
+          <div class="bd-row"><span><i class="bd-dot dot-tools"></i>инструменты</span><span id="bd-tools">—</span></div>
+          <div class="bd-row"><span><i class="bd-dot dot-messages"></i>сообщения</span><span id="bd-messages">—</span></div>
         </div>
       </div>
-      <div class="chat-actions">
-        <button id="branch-button" class="branch-button" type="button" title="Создать ветку от текущего сообщения">Ветка</button>
-        <div id="model-badge" class="badge">local · qwen3.5:9b-mlx</div>
+      <dl class="stats">
+        <div><dt>Ходы</dt><dd id="stat-turns">0</dd></div>
+        <div><dt>Шаги</dt><dd id="stat-steps">0</dd></div>
+        <div><dt>Ток/с</dt><dd id="stat-tps">—</dd></div>
+        <div><dt>Стоимость</dt><dd id="stat-cost">—</dd></div>
+      </dl>
+      <div id="stat-totals" class="totals">—</div>
+    </div>
+
+    <button id="new-chat" type="button">+ Новый чат</button>
+    <div id="session-list" class="session-list"></div>
+  </aside>
+
+  <main id="center">
+    <header class="chat-head">
+      <div>
+        <div id="chat-title">Huginn</div>
+        <div id="chat-subtitle" class="muted">агент с инструментами</div>
       </div>
+      <div class="health"><span id="health-dot" class="dot"></span><span id="health-text">—</span></div>
     </header>
 
+    <div id="messages" class="messages"></div>
     <div id="context-warning" class="context-warning hidden"></div>
-
-    <section id="messages" class="messages">
-      <div class="welcome">
-        <div class="welcome-mark">H</div>
-        <h1>Huginn</h1>
-        <p>Локальный агент с инструментами и памятью.</p>
-        <p class="muted">Создайте чат слева, чтобы начать диалог.</p>
-      </div>
-    </section>
 
     <div id="activity" class="activity hidden">
       <div class="activity-head">
@@ -67,183 +57,49 @@
     </div>
 
     <footer class="composer">
-      <textarea id="message-input" rows="5" placeholder="Сообщение Huginn… Shift+Enter — новая строка"></textarea>
-      <button id="send-button">Отправить</button>
+      <textarea id="message-input" rows="3" placeholder="Сообщение Huginn… Shift+Enter — новая строка"></textarea>
+      <button id="send-button" type="button">Отправить</button>
     </footer>
   </main>
 
-  <aside class="inspector">
-    <details class="inspector-section">
-      <summary class="section-label">Профиль</summary>
-      <label class="field-label">Активный профиль</label>
-      <select id="profile-active" class="context-select"></select>
-      <button id="profile-new" class="profile-test" type="button">Новый профиль</button>
-      <label class="field-label">Имя</label>
-      <input id="profile-name" class="profile-input" placeholder="Профиль 1">
-      <div class="profile-grid">
-        <div>
-          <label class="field-label">Стиль</label>
-          <select id="profile-style" class="context-select">
-            <option value="concise">Кратко</option>
-            <option value="detailed">Подробно</option>
-          </select>
-        </div>
-        <div>
-          <label class="field-label">Формат</label>
-          <select id="profile-format" class="context-select">
-            <option value="no_code">Без кода</option>
-            <option value="code">С кодом</option>
-          </select>
-        </div>
+  <aside id="right">
+    <section class="panel" id="mcp-panel">
+      <div class="panel-head">
+        <span class="panel-title">MCP</span>
+        <button id="mcp-reconnect" class="link" type="button" title="Переподключить">↻</button>
       </div>
-      <label class="field-label">Тон</label>
-      <select id="profile-tone" class="context-select">
-        <option value="formal">Формально</option>
-        <option value="informal">Неформально</option>
-      </select>
-      <label class="field-label">Ограничения</label>
-      <textarea id="profile-constraints" rows="2" placeholder="через запятую"></textarea>
-      <label class="field-label">Предпочтения</label>
-      <textarea id="profile-preferences" rows="2" placeholder="через запятую"></textarea>
-      <button id="profile-save" class="profile-save" type="button">Сохранить профиль</button>
-      <button id="profile-test" class="profile-test" type="button">Заполнить тестовыми</button>
-      <div id="profile-tokens" class="inspector-muted">—</div>
-      <div class="profile-note">Профиль обновляется по явным фразам: «кратко», «без кода», «на ты».</div>
-    </details>
-
-    <div class="inspector-section task-mode-section">
-      <label class="task-mode-label">
-        <input type="checkbox" id="task-mode"> Режим задачи
-      </label>
-      <div id="task-info" class="task-info">—</div>
-      <button id="task-next" class="task-primary" type="button">Подтвердить переход</button>
-      <div id="task-message" class="task-message hidden"></div>
-    </div>
-
-    <details class="inspector-section">
-      <summary class="section-label">Инварианты · <span id="invariants-version">—</span></summary>
-      <div id="invariants-list" class="invariants-list">
-        <div class="inspector-muted">Проверка политики…</div>
-      </div>
-      <div class="invariants-blocked">Заблокировано: <span id="invariants-blocked">0</span></div>
-      <div class="invariants-actions">
-        <button id="invariants-reload" class="invariants-button" type="button">Перечитать инварианты</button>
-        <button id="invariants-history" class="invariants-button" type="button">История</button>
-      </div>
-      <div id="invariants-message" class="invariants-message hidden"></div>
-    </details>
-
-    <details class="inspector-section">
-      <summary class="section-label">Модель</summary>
-      <div id="inspector-model" class="inspector-value">—</div>
-      <div id="inspector-mode" class="inspector-muted">—</div>
-    </details>
-
-    <details class="inspector-section" open>
-      <summary class="section-label">Контекст</summary>
-      <select id="context-strategy" class="context-select">
-        <option value="full">Полная история</option>
-        <option value="summary">Summary</option>
-        <option value="sliding">Sliding window</option>
-        <option value="facts">Sticky facts</option>
-        <option value="memory">Memory layers</option>
-      </select>
-      <div id="context-info" class="inspector-muted">Полная история</div>
-    </details>
-
-    <details class="inspector-section" open>
-      <summary class="section-label">Память</summary>
-      <div id="memory-info" class="memory-info">—</div>
-      <div id="memory-rules" class="memory-rules">—</div>
-      <div id="memory-facts" class="memory-facts">
-        <div class="inspector-muted">Фактов пока нет</div>
-      </div>
-      <div id="memory-cleanup" class="memory-cleanup">Очистка: —</div>
-      <div class="memory-actions">
-        <button type="button" id="memory-prompt-check">Проверить промпт</button>
-        <button type="button" id="memory-changes-open">Журнал изменений</button>
-        <button type="button" id="memory-refresh">Обновить</button>
-      </div>
-      <div id="memory-prompt-result" class="memory-prompt-result hidden"></div>
-      <details class="memory-manual">
-        <summary>Ручное управление</summary>
-        <div class="memory-form">
-          <select id="memory-layer">
-            <option value="WORKING">Рабочая</option>
-            <option value="LONG_TERM">Долговременная</option>
-          </select>
-          <input id="memory-key" placeholder="ключ">
-          <input id="memory-value" placeholder="значение">
-          <button id="memory-add" type="button">Добавить</button>
-        </div>
-        <div class="memory-actions">
-          <button type="button" data-memory-clear="SHORT_TERM">Очистить short</button>
-          <button type="button" data-memory-clear="WORKING">Очистить working</button>
-          <button type="button" data-memory-clear="LONG_TERM">Очистить long</button>
-        </div>
+      <div id="mcp-info" class="muted">—</div>
+      <div id="mcp-servers" class="server-list"></div>
+      <details class="tools-details">
+        <summary>Инструменты <span id="mcp-tool-count">0</span></summary>
+        <div id="mcp-tools" class="tool-list"></div>
       </details>
-    </details>
+    </section>
 
-    <details class="inspector-section">
-      <summary class="section-label">Токены</summary>
-      <dl class="stats">
-        <div><dt>Последний вызов</dt><dd id="stat-request">—</dd></div>
-        <div><dt>Токены ответа</dt><dd id="stat-response">—</dd></div>
-        <div><dt>Всего за чат</dt><dd id="stat-history">—</dd></div>
-        <div><dt>Контекст</dt><dd id="stat-context">—</dd></div>
-      </dl>
-      <div class="context-bar"><div id="context-fill" class="context-fill"></div></div>
-    </details>
-
-    <details class="inspector-section">
-      <summary class="section-label">Стоимость</summary>
-      <dl class="stats">
-        <div><dt>Запрос</dt><dd id="stat-request-cost">—</dd></div>
-        <div><dt>Чат</dt><dd id="stat-chat-cost">—</dd></div>
-      </dl>
-    </details>
-
-    <details class="inspector-section">
-      <summary class="section-label">Сессия</summary>
-      <dl class="stats">
-        <div><dt>Ходов</dt><dd id="stat-turns">0</dd></div>
-        <div><dt>Шагов</dt><dd id="stat-steps">0</dd></div>
-        <div><dt>Ток/с</dt><dd id="stat-tps">—</dd></div>
-      </dl>
-    </details>
-
-    <details class="inspector-section grow" open>
-      <summary class="section-label">Trace</summary>
-      <div id="trace-list" class="trace-list">
-        <div class="inspector-muted">Пока нет шагов</div>
+    <section class="panel grow" id="feed-panel">
+      <div class="panel-head">
+        <span class="panel-title">Ход</span>
+        <div class="panel-actions">
+          <button id="feed-mode" class="link" type="button" title="Показать все события">инструменты</button>
+          <button id="feed-request" class="link" type="button" title="Тело запроса к модели">тело</button>
+        </div>
       </div>
-    </details>
+      <div id="feed" class="feed"></div>
+    </section>
   </aside>
 </div>
 
-<div id="invariants-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="invariants-modal-title">
+<div id="request-modal" class="modal hidden" role="dialog" aria-modal="true">
   <div class="modal-card">
     <div class="modal-head">
-      <span id="invariants-modal-title">История инвариантов</span>
-      <button id="invariants-modal-close" class="modal-close" type="button" aria-label="Закрыть">×</button>
+      <span>Тело запроса к модели</span>
+      <button id="request-close" class="modal-close" type="button" aria-label="Закрыть">×</button>
     </div>
-    <div id="invariants-history-body" class="modal-body">
-      <div class="inspector-muted">Загрузка…</div>
-    </div>
+    <div class="modal-hint" id="request-hint"></div>
+    <pre id="request-body" class="modal-body"></pre>
   </div>
 </div>
 
-<div id="memory-changes-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="memory-changes-title">
-  <div class="modal-card">
-    <div class="modal-head">
-      <span id="memory-changes-title">Журнал памяти</span>
-      <button id="memory-changes-close" class="modal-close" type="button" aria-label="Закрыть">×</button>
-    </div>
-    <div id="memory-changes-body" class="modal-body">
-      <div class="inspector-muted">Загрузка…</div>
-    </div>
-  </div>
-</div>
-<script src="/app.js?v=day15-memory"></script>
+<script src="/app.js?v=day16"></script>
 </body>
 </html>

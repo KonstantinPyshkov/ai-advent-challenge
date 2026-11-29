@@ -1,0 +1,17 @@
+{
+  "servers": [
+    {
+      "name": "cbr",
+      "runner": "docker",
+      "image": "huginn/mcp-cbr:0.1.11",
+      "env": {
+        "MCP_CBR_LOG_LEVEL": "ERROR",
+        "FASTMCP_LOG_LEVEL": "ERROR"
+      },
+      "timeoutSeconds": 20,
+      "namespace": "collision",
+      "excludeTools": [],
+      "enabled": true
+    }
+  ]
+}
