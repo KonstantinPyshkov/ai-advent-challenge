@@ -48,6 +48,9 @@ public final class DefaultAgentRuntime implements AgentRuntime {
             а не «курс ЦБ США» и не «курс доллара США».
             Если спрашивают, какие инструменты доступны, перечисли их имена
             через запятую без пояснений и без разбивки на группы.
+            Если спрашивают, какие MCP-серверы подключены и какие у них методы,
+            обязательно перечисли серверы и все их методы по серверам; это не
+            считается нарушением краткости.
             Если инструмент вернул ошибку, сообщи об этом пользователю.
             Если включён режим задачи, его этап, шаг и ожидаемое действие даны
             в системном блоке состояния задачи. Заполняй анкету только явными
@@ -73,6 +76,8 @@ public final class DefaultAgentRuntime implements AgentRuntime {
             состояние задачи. При отказе назови причину одной фразой и предложи
             альтернативу. Если пользователь явно просит подробный разбор, можно
             до 5 предложений, но без заголовков и длинных перечислений.
+            Исключение — вопрос о подключённых MCP-серверах и методах: обязательно
+            перечисли серверы и все их методы по серверам.
             """;
 
     /**
@@ -284,6 +289,15 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                             "tools-status", Role.SYSTEM, toolStatus, List.of(), null, null,
                             null, Instant.now(clock)));
                 }
+                String toolCatalog = tools.catalogBlock();
+                if (!toolCatalog.isBlank()) {
+                    context.add(new AgentMessage(
+                            "mcp-catalog", Role.SYSTEM,
+                            "Список MCP-серверов и методов. Если пользователь спрашивает, "
+                                    + "что подключено, перечисли все строки списка без "
+                                    + "сокращений.\n" + toolCatalog,
+                            List.of(), null, null, null, Instant.now(clock)));
+                }
 
                 int limit = model.descriptor().contextLimit() == null
                         ? 0 : model.descriptor().contextLimit();
@@ -340,6 +354,12 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                             finalContent = turn.line() + "\n\n" + finalContent;
                         }
                     }
+                    if (asksMcpCatalog(userMessage)) {
+                        String catalog = tools.catalogBlock();
+                        if (!catalog.isBlank() && !catalogListed(finalContent, catalog)) {
+                            finalContent = catalog + "\n" + finalContent;
+                        }
+                    }
                     if (!finalContent.equals(assistant.content())) {
                         messages.set(messages.size() - 1, new AgentMessage(
                                 assistant.id(), Role.ASSISTANT, finalContent, List.of(),
@@ -380,6 +400,34 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                 emitPipeline(turn, events);
             }
         }
+    }
+
+    /** Вопрос о составе MCP: ответ гарантированно дополняется списком каталога. */
+    private static boolean asksMcpCatalog(String message) {
+        return message != null && message.matches(
+                "(?is).*(?:MCP.*(?:сервер|метод)|(?:сервер|метод).*MCP).*");
+    }
+
+    /** Все серверы и методы каталога действительно есть в ответе. */
+    private static boolean catalogListed(String content, String catalog) {
+        for (String line : catalog.split("\n")) {
+            String trimmed = line.strip();
+            int colon = trimmed.indexOf(':');
+            if (!trimmed.startsWith("- ") || colon < 0) {
+                continue;
+            }
+            String server = trimmed.substring(2, colon).strip();
+            if (!content.contains(server)) {
+                return false;
+            }
+            String methods = trimmed.substring(colon + 1);
+            for (String method : methods.split(",")) {
+                if (!content.contains(method.strip())) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private PipelineTurn startTurn(AgentSession session) {
@@ -453,14 +501,22 @@ public final class DefaultAgentRuntime implements AgentRuntime {
      * но не рендерятся.
      */
     private static String stripMarkup(String content) {
+        String original = content;
         String text = content.replaceAll("(?s)```.*?```", " ");
         text = text.replaceAll("(?m)^#{1,6}\\s*", "");
         // Модель часто ставит ** без пробела перед числом: «стоит**411366 ₽**».
         // Заменяем маркеры на пробел, иначе слова слипаются.
-        text = text.replace("**", " ").replace("__", " ");
+        text = text.replace("**", " ");
+        // Двойное подчёркивание — markdown, но и разделитель server__tool.
+        // Снимаем только те __, которые стоят на границе слова.
+        text = text.replaceAll("(?<!\\w)__|__(?!\\w)", " ");
         text = text.replaceAll("`([^`]*)`", "$1");
         text = text.replaceAll("\\s+", " ").strip();
-        return text.isBlank() ? content : text;
+        if (text.isBlank()) {
+            text = original.replace("```", " ")
+                    .replaceAll("\\s+", " ").strip();
+        }
+        return text.isBlank() ? original : text;
     }
 
     private ToolResult execute(ToolCall call, AgentSession session, String lastUserMessage,

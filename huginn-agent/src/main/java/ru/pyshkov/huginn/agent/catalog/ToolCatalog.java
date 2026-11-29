@@ -4,6 +4,7 @@ import ru.pyshkov.huginn.agent.tool.ToolRegistry;
 import ru.pyshkov.huginn.core.ToolPort;
 import ru.pyshkov.huginn.core.ToolSpec;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,28 +18,56 @@ import java.util.function.Supplier;
  */
 public final class ToolCatalog {
 
-    private final List<ToolBinding> bindings;
-    private final Map<String, ToolBinding> byName;
+    private volatile List<ToolBinding> bindings;
+    private volatile Map<String, ToolBinding> byName;
+    private final List<ToolBinding> staticBindings;
     private final Supplier<String> statusBlock;
+    private final Supplier<String> catalogBlock;
 
     public ToolCatalog(List<ToolBinding> bindings) {
-        this(bindings, "");
+        this(bindings, () -> "", () -> "");
     }
 
     public ToolCatalog(List<ToolBinding> bindings, Supplier<String> statusBlock) {
-        this.bindings = List.copyOf(bindings);
-        this.byName = new LinkedHashMap<>();
-        for (ToolBinding binding : this.bindings) {
-            ToolBinding previous = byName.put(binding.name(), binding);
+        this(bindings, statusBlock, () -> "");
+    }
+
+    public ToolCatalog(List<ToolBinding> bindings, String statusBlock) {
+        this(bindings, () -> statusBlock, () -> "");
+    }
+
+    public ToolCatalog(List<ToolBinding> bindings, Supplier<String> statusBlock,
+                       Supplier<String> catalogBlock) {
+        List<ToolBinding> initial = List.copyOf(bindings);
+        this.bindings = initial;
+        this.byName = index(initial);
+        this.staticBindings = initial.stream()
+                .filter(binding -> binding.kind() != ToolKind.MCP)
+                .toList();
+        this.statusBlock = statusBlock == null ? () -> "" : statusBlock;
+        this.catalogBlock = catalogBlock == null ? () -> "" : catalogBlock;
+    }
+
+    private static Map<String, ToolBinding> index(List<ToolBinding> bindings) {
+        Map<String, ToolBinding> result = new LinkedHashMap<>();
+        for (ToolBinding binding : bindings) {
+            ToolBinding previous = result.put(binding.name(), binding);
             if (previous != null) {
                 throw new IllegalArgumentException("Дублирующийся инструмент: " + binding.name());
             }
         }
-        this.statusBlock = statusBlock == null ? () -> "" : statusBlock;
+        return Map.copyOf(result);
     }
 
-    public ToolCatalog(List<ToolBinding> bindings, String statusBlock) {
-        this(bindings, () -> statusBlock);
+    /** Обновляет MCP-часть каталога после reconnect, не трогая локальные и task. */
+    public synchronized void refreshMcp(List<ToolBinding> mcpBindings) {
+        List<ToolBinding> next = new ArrayList<>(staticBindings);
+        if (mcpBindings != null) {
+            next.addAll(mcpBindings);
+        }
+        Map<String, ToolBinding> nextIndex = index(next);
+        this.bindings = List.copyOf(next);
+        this.byName = nextIndex;
     }
 
 
@@ -77,6 +106,12 @@ public final class ToolCatalog {
     /** Строка о недоступных источниках для системного контекста. */
     public String statusBlock() {
         String text = statusBlock.get();
+        return text == null ? "" : text.strip();
+    }
+
+    /** Список MCP-серверов и методов для ответа на вопрос «что подключено». */
+    public String catalogBlock() {
+        String text = catalogBlock.get();
         return text == null ? "" : text.strip();
     }
 }

@@ -302,6 +302,48 @@ docker build -t huginn/mcp-pipeline:0.1.0 mcp/pipeline
 Каталоги `/data` и `/data/out` в образе принадлежат `10001`; `java.io.tmpdir`
 указывает на `/data`, потому что SQLite распаковывает native-библиотеку.
 
+## Свой MCP-сервер поездок
+
+`travel` — сервер с расстоянием по маршруту и прошлыми поездками. Исходники в
+`mcp/travel`, пакетов на хосте нет: сервер собирается в jar и запускается только
+из Docker-образа. История поездок лежит в SQLite на named volume
+`huginn-mcp-travel:/data`.
+
+| Инструмент | Назначение |
+|---|---|
+| `route_distance` | расстояние, время и дорога между городами |
+| `past_trips` | прошлые поездки: годы, бензин, проживание, питание, итог и среднее |
+
+`travel` и `travel2` — два экземпляра одного образа. `travel2` получает
+`HUGINN_TRAVEL_VARIANT=alt` и отдаёт альтернативный маршрут; это нужно для
+проверки одинаковых имён и маршрутизации вызовов.
+
+Запись в `config/mcp-servers.json`:
+
+```json
+{
+  "name": "travel",
+  "runner": "docker",
+  "image": "huginn/mcp-travel:0.1.0",
+  "env": { "HUGINN_TRAVEL_DB": "/data/travel.db" },
+  "volumes": ["huginn-mcp-travel:/data"],
+  "timeoutSeconds": 20,
+  "namespace": "collision",
+  "excludeTools": [],
+  "enabled": true
+}
+```
+
+Собрать jar и образ:
+
+```bash
+mvn -q -Dmaven.repo.local=.m2repo -pl mcp/travel -am package -DskipTests
+docker build -t huginn/mcp-travel:0.1.0 mcp/travel
+```
+
+Каталог `/data` в образе принадлежит `10001`; `java.io.tmpdir` указывает на
+`/data`, потому что SQLite распаковывает native-библиотеку.
+
 ## Цепочка
 
 `config/pipelines.json` задаёт процессы: имя, сервер-источник и порядок шагов.

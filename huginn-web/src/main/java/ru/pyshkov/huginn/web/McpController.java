@@ -6,6 +6,8 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import ru.pyshkov.huginn.agent.catalog.ToolBinding;
+import ru.pyshkov.huginn.agent.catalog.ToolCatalog;
 import ru.pyshkov.huginn.mcp.McpServerRegistry;
 
 import java.util.LinkedHashMap;
@@ -17,9 +19,11 @@ import java.util.Map;
 public class McpController {
 
     private final McpServerRegistry registry;
+    private final ToolCatalog catalog;
 
-    public McpController(McpServerRegistry registry) {
+    public McpController(McpServerRegistry registry, ToolCatalog catalog) {
         this.registry = registry;
+        this.catalog = catalog;
     }
 
     @GetMapping("/servers")
@@ -42,6 +46,9 @@ public class McpController {
                     .body(Map.of("error", "MCP-сервер не найден: " + name));
         }
         boolean connected = registry.reconnect(name);
+        catalog.refreshMcp(registry.tools().stream()
+                .map(tool -> ToolBinding.mcp(tool.adapter(), tool.server()))
+                .toList());
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("name", name);
         body.put("connected", connected);

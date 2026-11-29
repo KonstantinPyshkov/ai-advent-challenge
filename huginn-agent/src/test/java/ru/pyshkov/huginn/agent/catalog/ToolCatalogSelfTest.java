@@ -34,6 +34,13 @@ public final class ToolCatalogSelfTest {
                 "MCP cbr: unavailable");
         require(withStatus.statusBlock().contains("unavailable"), "блок статуса не сохранён");
 
+        ToolCatalog withCatalog = new ToolCatalog(List.of(ToolBinding.local(a)),
+                () -> "", () -> "MCP-серверы: подключено 1 из 1, методов 1.");
+        require(withCatalog.catalogBlock().contains("подключено 1 из 1"),
+                "блок каталога не сохранён");
+        require(withStatus.catalogBlock().isEmpty(),
+                "каталог без supplier должен быть пуст");
+
         boolean duplicateRejected = false;
         try {
             new ToolCatalog(List.of(ToolBinding.local(a), ToolBinding.local(tool("current_time"))));
@@ -47,6 +54,13 @@ public final class ToolCatalogSelfTest {
                 "MCP-привязка: " + mcp);
         require(catalog.specs(true).stream().anyMatch(s -> s.name().equals("calculator")),
                 "calculator потерялся");
+
+        ToolCatalog dynamic = new ToolCatalog(List.of(ToolBinding.local(a), mcp));
+        dynamic.refreshMcp(List.of(ToolBinding.mcp(tool("statistics"), "cbr")));
+        require(dynamic.find("get_rate").isEmpty(), "старый MCP-метод остался");
+        require(dynamic.find("statistics").isPresent(), "новый MCP-метод не добавлен");
+        require(dynamic.find("current_time").isPresent(), "локальный метод потерян");
+        require("cbr".equals(dynamic.sources().get("statistics")), "источник statistics");
         System.out.println("ToolCatalogSelfTest OK");
     }
 

@@ -375,22 +375,21 @@ function renderMcp() {
   const servers = data.servers || [];
   const connected = servers.filter(server => server.state === 'connected').length;
   $('mcp-info').textContent = servers.length
-    ? `${connected} из ${servers.length} подключено · инструментов ${data.toolCount}`
+    ? `подключено ${connected} из ${servers.length} · методов ${data.toolCount}`
     : 'серверы не настроены';
   $('mcp-servers').innerHTML = servers.map(server => `
-    <div class="server-row">
+    <div class="server-row" title="${escapeHtml(server.error || '')}">
       <span class="name">${escapeHtml(server.name)}</span>
       <span class="muted">${escapeHtml(server.runner)}</span>
       <span class="state ${server.state}">${server.state === 'connected' ? '● connected' : '● unavailable'}</span>
-      <span class="muted">${server.toolCount}</span>
-    </div>
-    ${server.error ? `<div class="server-error">${escapeHtml(server.error)}</div>` : ''}`).join('');
+      <span class="muted">методов ${server.toolCount}</span>
+    </div>`).join('');
   const tools = servers.flatMap(server =>
     (server.tools || []).map(tool => ({ ...tool, server: server.name })));
   $('mcp-tool-count').textContent = tools.length;
   $('mcp-tools').innerHTML = tools.map(tool => `
     <div class="tool-row" title="${escapeHtml(tool.description || '')}">
-      <span>${escapeHtml(tool.name)}</span> <span class="src">${escapeHtml(tool.server)}</span>
+      <span>${escapeHtml(tool.exposedName || tool.name)}</span> <span class="src">${escapeHtml(tool.server)}</span>
     </div>`).join('');
 }
 

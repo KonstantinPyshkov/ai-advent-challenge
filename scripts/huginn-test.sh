@@ -6,14 +6,14 @@ MVN="${MVN:-}"
 if [ -z "$MVN" ]; then
   if command -v mvn >/dev/null 2>&1; then MVN="mvn"; elif [ -x /opt/homebrew/bin/mvn ]; then MVN="/opt/homebrew/bin/mvn"; else echo "Maven не найден" >&2; exit 1; fi
 fi
-"$MVN" -q -Dmaven.repo.local="$ROOT/.m2repo" -pl huginn-agent,huginn-mcp,mcp/weather,mcp/monitor,mcp/pipeline -am test-compile
+"$MVN" -q -Dmaven.repo.local="$ROOT/.m2repo" -pl huginn-agent,huginn-mcp,mcp/weather,mcp/monitor,mcp/travel,mcp/pipeline -am test-compile
 JACKSON_CP="$(find "$ROOT/.m2repo/com/fasterxml/jackson" -name '*.jar' | paste -sd: -)"
 SQLITE_CP="$(find "$ROOT/.m2repo/org/xerial" -name '*.jar' | paste -sd: -)"
 MCP_CP="$ROOT/.m2repo/io/modelcontextprotocol/sdk/mcp-core/2.0.0/mcp-core-2.0.0.jar"
 MCP_CP="$MCP_CP:$ROOT/.m2repo/io/projectreactor/reactor-core/3.7.5/reactor-core-3.7.5.jar"
 MCP_CP="$MCP_CP:$ROOT/.m2repo/org/reactivestreams/reactive-streams/1.0.4/reactive-streams-1.0.4.jar"
 MCP_CP="$MCP_CP:$ROOT/.m2repo/org/slf4j/slf4j-api/2.0.16/slf4j-api-2.0.16.jar"
-CP="huginn-core/target/classes:huginn-agent/target/classes:huginn-agent/target/test-classes:huginn-mcp/target/classes:huginn-mcp/target/test-classes:mcp/weather/target/classes:mcp/weather/target/test-classes:mcp/monitor/target/classes:mcp/monitor/target/test-classes:mcp/pipeline/target/classes:mcp/pipeline/target/test-classes:$JACKSON_CP:$SQLITE_CP:$MCP_CP"
+CP="huginn-core/target/classes:huginn-agent/target/classes:huginn-agent/target/test-classes:huginn-mcp/target/classes:huginn-mcp/target/test-classes:mcp/weather/target/classes:mcp/weather/target/test-classes:mcp/monitor/target/classes:mcp/monitor/target/test-classes:mcp/travel/target/classes:mcp/travel/target/test-classes:mcp/pipeline/target/classes:mcp/pipeline/target/test-classes:$JACKSON_CP:$SQLITE_CP:$MCP_CP"
 java -cp "$CP" ru.pyshkov.huginn.agent.AgentRuntimeSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.SqliteStoreSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.TokenStatsSelfTest
@@ -38,7 +38,9 @@ java -cp "$CP" ru.pyshkov.huginn.agent.catalog.ToolCatalogSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.catalog.ToolInvokerSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.tool.CalculatorToolSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.ShortAnswerMarkupSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.McpCatalogAnswerSelfTest
 java -cp "$CP" ru.pyshkov.huginn.mcp.McpServersLoaderSelfTest
+java -cp "$CP" ru.pyshkov.huginn.mcp.McpServerRegistrySelfTest
 java -cp "$CP" ru.pyshkov.huginn.mcp.weather.WeatherToolSelfTest
 java -cp "$CP" ru.pyshkov.huginn.mcp.weather.OpenMeteoClientSelfTest
 java -cp "$CP" ru.pyshkov.huginn.mcp.weather.WeatherMcpSelfTest
@@ -48,6 +50,8 @@ java -cp "$CP" ru.pyshkov.huginn.agent.jobs.ScheduleServiceSelfTest
 java -cp "$CP" ru.pyshkov.huginn.mcp.monitor.KrakenClientSelfTest
 java -cp "$CP" ru.pyshkov.huginn.mcp.monitor.MonitorToolsSelfTest
 java -cp "$CP" ru.pyshkov.huginn.mcp.monitor.MonitorMcpSelfTest
+java -cp "$CP" ru.pyshkov.huginn.mcp.travel.TravelServerSelfTest
+java -cp "$CP" ru.pyshkov.huginn.mcp.travel.TravelMcpSelfTest
 java -cp "$CP" ru.pyshkov.huginn.mcp.pipeline.PipelineServerSelfTest
 java -cp "$CP" ru.pyshkov.huginn.mcp.pipeline.PipelineMcpSelfTest
 echo "HUGINN_TESTS_OK"

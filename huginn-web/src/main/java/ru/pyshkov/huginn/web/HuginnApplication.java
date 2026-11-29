@@ -107,7 +107,7 @@ public class HuginnApplication {
         for (McpServerRegistry.McpTool tool : mcp.tools()) {
             bindings.add(ToolBinding.mcp(tool.adapter(), tool.server()));
         }
-        return new ToolCatalog(bindings, mcp::statusBlock);
+        return new ToolCatalog(bindings, mcp::statusBlock, mcp::catalogBlock);
     }
 
     /** MCP-серверы поднимаются при старте и закрываются при остановке. */

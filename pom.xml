@@ -26,6 +26,7 @@
         <module>huginn-mcp</module>
         <module>mcp/weather</module>
         <module>mcp/monitor</module>
+        <module>mcp/travel</module>
         <module>mcp/pipeline</module>
         <module>huginn-web</module>
     </modules>

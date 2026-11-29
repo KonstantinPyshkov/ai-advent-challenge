@@ -23,6 +23,37 @@
       "enabled": true
     },
     {
+      "name": "travel",
+      "runner": "docker",
+      "image": "huginn/mcp-travel:0.1.0",
+      "env": {
+        "HUGINN_TRAVEL_DB": "/data/travel.db"
+      },
+      "volumes": [
+        "huginn-mcp-travel:/data"
+      ],
+      "timeoutSeconds": 20,
+      "namespace": "collision",
+      "excludeTools": [],
+      "enabled": true
+    },
+    {
+      "name": "travel2",
+      "runner": "docker",
+      "image": "huginn/mcp-travel:0.1.0",
+      "env": {
+        "HUGINN_TRAVEL_DB": "/data/travel.db",
+        "HUGINN_TRAVEL_VARIANT": "alt"
+      },
+      "volumes": [
+        "huginn-mcp-travel-alt:/data"
+      ],
+      "timeoutSeconds": 20,
+      "namespace": "collision",
+      "excludeTools": [],
+      "enabled": true
+    },
+    {
       "name": "monitor",
       "runner": "docker",
       "image": "huginn/mcp-monitor:0.1.0",
