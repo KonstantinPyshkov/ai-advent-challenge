@@ -1,0 +1,3 @@
+target/*
+!target/huginn-mcp-pipeline-1.0.0.jar
+src/

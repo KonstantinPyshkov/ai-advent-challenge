@@ -42,6 +42,8 @@ import ru.pyshkov.huginn.agent.catalog.ToolBinding;
 import ru.pyshkov.huginn.agent.catalog.ToolCatalog;
 import ru.pyshkov.huginn.agent.catalog.ToolInvoker;
 import ru.pyshkov.huginn.agent.model.RecordingModelPort;
+import ru.pyshkov.huginn.agent.pipeline.PipelineConfig;
+import ru.pyshkov.huginn.agent.pipeline.PipelineDefinition;
 import ru.pyshkov.huginn.mcp.McpServerConfig;
 import ru.pyshkov.huginn.mcp.McpServerRegistry;
 import ru.pyshkov.huginn.mcp.McpServersLoader;
@@ -254,14 +256,26 @@ public class HuginnApplication {
     }
 
     @Bean
+    PipelineConfig pipelineConfig(
+            @Value("${huginn.pipeline-config:./config/pipelines.json}") String path) {
+        return PipelineConfig.load(Path.of(path));
+    }
+
+    @Bean
+    PipelineDefinition pipelineDefinition(PipelineConfig config) {
+        return config.defaultProcess();
+    }
+
+    @Bean
     AgentRuntime agentRuntime(ModelPort model, ToolCatalog tools, AgentSettings settings,
                               MemoryService memory, ProfileService profile,
                               TaskService tasks, InvariantService invariants,
+                              PipelineDefinition pipeline,
                               @Value("${huginn.max-answer-chars:500}") int maxAnswerChars,
                               @Value("${huginn.answer-style:short}") String answerStyle) {
         return new DefaultAgentRuntime(model, tools, java.time.Clock.systemDefaultZone(),
                 DefaultAgentRuntime.systemPrompt(answerStyle), settings, memory, profile, tasks,
-                invariants, maxAnswerChars);
+                invariants, maxAnswerChars, pipeline);
     }
 
     /** Уровень 1..5: 1–2 — low, 3 — medium, 4–5 — high. */

@@ -1,8 +1,12 @@
 package ru.pyshkov.huginn.agent.runtime;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import ru.pyshkov.huginn.agent.catalog.ToolBinding;
 import ru.pyshkov.huginn.agent.catalog.ToolCatalog;
 import ru.pyshkov.huginn.agent.catalog.ToolInvoker;
+import ru.pyshkov.huginn.agent.pipeline.PipelineDefinition;
+import ru.pyshkov.huginn.agent.pipeline.PipelineStep;
+import ru.pyshkov.huginn.agent.pipeline.PipelineTurn;
 import ru.pyshkov.huginn.core.AgentEvent;
 import ru.pyshkov.huginn.core.AgentMessage;
 import ru.pyshkov.huginn.core.AgentRuntime;
@@ -56,8 +60,10 @@ public final class DefaultAgentRuntime implements AgentRuntime {
             задачу без проверки. Если сервер отклонил переход, объясни причину
             и не повторяй его вслепую. Пользователь может подтвердить переход
             кнопкой в правой панели. Вне режима задачи инструменты задачи
-            не вызывай. После получения результата инструмента сформулируй
-            ответ.
+            не вызывай. Если в системном блоке задан процесс из шагов
+            инструментов, выполняй на один запрос ровно один шаг и не переходи
+            к следующему без новой просьбы пользователя. После получения
+            результата инструмента сформулируй ответ.
             """;
 
     private static final String SHORT_ANSWER_CLAUSE = """
@@ -91,6 +97,7 @@ public final class DefaultAgentRuntime implements AgentRuntime {
     private final TaskService tasks;
     private final InvariantService invariants;
     private final int maxAnswerChars;
+    private final PipelineDefinition pipeline;
 
     public DefaultAgentRuntime(ModelPort model, ToolCatalog tools) {
         this(model, tools, Clock.systemDefaultZone(), DEFAULT_SYSTEM_PROMPT,
@@ -164,6 +171,15 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                                MemoryService memory, ProfileService profile,
                                TaskService tasks, InvariantService invariants,
                                int maxAnswerChars) {
+        this(model, tools, clock, systemPrompt, settings, memory, profile, tasks,
+                invariants, maxAnswerChars, null);
+    }
+
+    public DefaultAgentRuntime(ModelPort model, ToolCatalog tools, Clock clock,
+                               String systemPrompt, AgentSettings settings,
+                               MemoryService memory, ProfileService profile,
+                               TaskService tasks, InvariantService invariants,
+                               int maxAnswerChars, PipelineDefinition pipeline) {
         this.model = model;
         this.tools = tools;
         this.clock = clock;
@@ -174,6 +190,7 @@ public final class DefaultAgentRuntime implements AgentRuntime {
         this.tasks = tasks;
         this.invariants = invariants;
         this.maxAnswerChars = Math.max(0, maxAnswerChars);
+        this.pipeline = pipeline;
     }
 
     @Override
@@ -184,154 +201,229 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                 UUID.randomUUID().toString(), Role.USER, userMessage, List.of(), null,
                 null, null, Instant.now(clock)));
 
+        PipelineTurn turn = startTurn(session);
+        boolean pipelineReady = turn != null && pipelineReady(turn.definition());
         int toolCalls = 0;
         Usage total = new Usage(0, 0, null, 0L);
+        boolean finished = false;
 
-        for (int step = 0; step < session.limits().maxSteps(); step++) {
-            List<AgentMessage> context = new ArrayList<>();
-            if (!systemPrompt.isBlank()) {
-                context.add(new AgentMessage(
-                        "system", Role.SYSTEM, systemPrompt, List.of(), null, null,
-                        null, Instant.now(clock)));
-            }
-            switch (session.strategy()) {
-                case "summary" -> {
-                    if (session.summaryThrough() > 0 && session.summary() != null
-                            && !session.summary().isBlank()) {
-                        context.add(new AgentMessage(
-                                "summary", Role.SYSTEM,
-                                "Сжатый контекст предыдущего диалога:\n" + session.summary(),
-                                List.of(), null, null, null, Instant.now(clock)));
-                    }
-                    int from = Math.min(session.summaryThrough(), messages.size());
-                    context.addAll(messages.subList(from, messages.size()));
-                }
-                case "sliding" -> context.addAll(recentMessages(messages, settings.windowSize()));
-                case "memory" -> {
-                    if (memory != null) {
-                        String block = memory.block(session);
-                        if (!block.isBlank()) {
-                            context.add(new AgentMessage(
-                                    "memory", Role.SYSTEM, block, List.of(), null, null,
-                                    null, Instant.now(clock)));
-                        }
-                    }
-                    context.addAll(recentMessages(messages, settings.windowSize()));
-                }
-                case "facts" -> {
-                    if (!session.facts().isEmpty()) {
-                        StringBuilder block = new StringBuilder("Известные факты:\n");
-                        session.facts().forEach((key, value) ->
-                                block.append("- ").append(key).append(": ").append(value).append('\n'));
-                        context.add(new AgentMessage(
-                                "facts", Role.SYSTEM, block.toString(), List.of(),
-                                null, null, null, Instant.now(clock)));
-                    }
-                    context.addAll(recentMessages(messages, settings.windowSize()));
-                }
-                default -> context.addAll(messages);
-            }
-            if (profile != null) {
-                context.add(new AgentMessage(
-                        "profile", Role.SYSTEM, profile.block(), List.of(), null, null,
-                        null, Instant.now(clock)));
-            }
-            if (tasks != null && tasks.isEnabled(session.id())) {
-                context.add(new AgentMessage(
-                        "task", Role.SYSTEM, tasks.block(session.id()), List.of(), null, null,
-                        null, Instant.now(clock)));
-            }
-            if (invariants != null) {
-                String block = invariants.contextBlock(session.id());
-                if (!block.isBlank()) {
+        try {
+            for (int step = 0; step < session.limits().maxSteps(); step++) {
+                List<AgentMessage> context = new ArrayList<>();
+                if (!systemPrompt.isBlank()) {
                     context.add(new AgentMessage(
-                            "invariants", Role.SYSTEM, block, List.of(), null, null,
+                            "system", Role.SYSTEM, systemPrompt, List.of(), null, null,
                             null, Instant.now(clock)));
                 }
-            }
-            String toolStatus = tools.statusBlock();
-            if (!toolStatus.isBlank()) {
-                context.add(new AgentMessage(
-                        "tools-status", Role.SYSTEM, toolStatus, List.of(), null, null,
-                        null, Instant.now(clock)));
-            }
-
-            int limit = model.descriptor().contextLimit() == null
-                    ? 0 : model.descriptor().contextLimit();
-            int estimated = TokenEstimator.estimate(context) + settings.maxOutputTokens();
-            if (limit > 0 && estimated > limit) {
-                events.accept(new AgentEvent.ContextWarning(estimated, limit));
-            }
-
-            boolean taskEnabled = tasks != null && tasks.isEnabled(session.id());
-            ChatCommand command = new ChatCommand(
-                    context, tools.specs(taskEnabled), settings.temperature(),
-                    settings.maxOutputTokens(), false, List.of(), "chat");
-            ChatResult result;
-            try {
-                result = model.chat(command, events);
-            } catch (RuntimeException e) {
-                events.accept(new AgentEvent.AgentError(e.getMessage()));
-                throw e;
-            }
-
-            total = add(total, result.usage());
-            AgentMessage assistant = new AgentMessage(
-                    UUID.randomUUID().toString(), Role.ASSISTANT,
-                    result.content() == null ? "" : result.content(),
-                    result.toolCalls(), null, null, result.usage(), Instant.now(clock));
-            messages.add(assistant);
-
-            if (result.toolCalls().isEmpty()) {
-                if (assistant.content().isBlank()) {
-                    String message = "length".equalsIgnoreCase(result.finishReason())
-                            ? "Модель исчерпала лимит вывода (" + settings.maxOutputTokens()
-                              + " токенов) до формирования ответа."
-                            : "Модель вернула пустой ответ";
-                    events.accept(new AgentEvent.AgentError(message));
-                    throw new IllegalStateException(message);
+                switch (session.strategy()) {
+                    case "summary" -> {
+                        if (session.summaryThrough() > 0 && session.summary() != null
+                                && !session.summary().isBlank()) {
+                            context.add(new AgentMessage(
+                                    "summary", Role.SYSTEM,
+                                    "Сжатый контекст предыдущего диалога:\n" + session.summary(),
+                                    List.of(), null, null, null, Instant.now(clock)));
+                        }
+                        int from = Math.min(session.summaryThrough(), messages.size());
+                        context.addAll(messages.subList(from, messages.size()));
+                    }
+                    case "sliding" -> context.addAll(recentMessages(messages, settings.windowSize()));
+                    case "memory" -> {
+                        if (memory != null) {
+                            String block = memory.block(session);
+                            if (!block.isBlank()) {
+                                context.add(new AgentMessage(
+                                        "memory", Role.SYSTEM, block, List.of(), null, null,
+                                        null, Instant.now(clock)));
+                            }
+                        }
+                        context.addAll(recentMessages(messages, settings.windowSize()));
+                    }
+                    case "facts" -> {
+                        if (!session.facts().isEmpty()) {
+                            StringBuilder block = new StringBuilder("Известные факты:\n");
+                            session.facts().forEach((key, value) ->
+                                    block.append("- ").append(key).append(": ").append(value).append('\n'));
+                            context.add(new AgentMessage(
+                                    "facts", Role.SYSTEM, block.toString(), List.of(),
+                                    null, null, null, Instant.now(clock)));
+                        }
+                        context.addAll(recentMessages(messages, settings.windowSize()));
+                    }
+                    default -> context.addAll(messages);
                 }
-                String finalContent = assistant.content();
-                boolean blocked = false;
+                if (profile != null) {
+                    context.add(new AgentMessage(
+                            "profile", Role.SYSTEM, profile.block(), List.of(), null, null,
+                            null, Instant.now(clock)));
+                }
+                if (tasks != null && tasks.isEnabled(session.id())) {
+                    context.add(new AgentMessage(
+                            "task", Role.SYSTEM, tasks.block(session.id()), List.of(), null, null,
+                            null, Instant.now(clock)));
+                }
                 if (invariants != null) {
-                    GuardResult guard = invariants.guard(session.id(), finalContent);
-                    if (guard.blocked()) {
-                        finalContent = guard.content();
-                        blocked = true;
-                        events.accept(new AgentEvent.InvariantBlocked(
-                                guard.titles(), guard.count()));
+                    String block = invariants.contextBlock(session.id());
+                    if (!block.isBlank()) {
+                        context.add(new AgentMessage(
+                                "invariants", Role.SYSTEM, block, List.of(), null, null,
+                                null, Instant.now(clock)));
                     }
                 }
-                if (!blocked) {
-                    finalContent = brief(finalContent);
+                if (turn != null) {
+                    String block = pipelineBlock(turn, pipelineReady);
+                    if (!block.isBlank()) {
+                        context.add(new AgentMessage(
+                                "pipeline", Role.SYSTEM, block, List.of(), null, null,
+                                null, Instant.now(clock)));
+                    }
                 }
-                if (!finalContent.equals(assistant.content())) {
-                    messages.set(messages.size() - 1, new AgentMessage(
-                            assistant.id(), Role.ASSISTANT, finalContent, List.of(),
-                            null, null, result.usage(), assistant.createdAt()));
+                String toolStatus = tools.statusBlock();
+                if (!toolStatus.isBlank()) {
+                    context.add(new AgentMessage(
+                            "tools-status", Role.SYSTEM, toolStatus, List.of(), null, null,
+                            null, Instant.now(clock)));
                 }
-                events.accept(new AgentEvent.TurnFinished(finalContent));
-                AgentSession updated = updated(session, messages);
-                return new AgentTurnResult(updated, finalContent, total);
+
+                int limit = model.descriptor().contextLimit() == null
+                        ? 0 : model.descriptor().contextLimit();
+                int estimated = TokenEstimator.estimate(context) + settings.maxOutputTokens();
+                if (limit > 0 && estimated > limit) {
+                    events.accept(new AgentEvent.ContextWarning(estimated, limit));
+                }
+
+                boolean taskEnabled = tasks != null && tasks.isEnabled(session.id());
+                ChatCommand command = new ChatCommand(
+                        context, tools.specs(taskEnabled), settings.temperature(),
+                        settings.maxOutputTokens(), false, List.of(), "chat");
+                ChatResult result;
+                try {
+                    result = model.chat(command, events);
+                } catch (RuntimeException e) {
+                    events.accept(new AgentEvent.AgentError(e.getMessage()));
+                    throw e;
+                }
+
+                total = add(total, result.usage());
+                AgentMessage assistant = new AgentMessage(
+                        UUID.randomUUID().toString(), Role.ASSISTANT,
+                        result.content() == null ? "" : result.content(),
+                        result.toolCalls(), null, null, result.usage(), Instant.now(clock));
+                messages.add(assistant);
+
+                if (result.toolCalls().isEmpty()) {
+                    if (assistant.content().isBlank()) {
+                        String message = "length".equalsIgnoreCase(result.finishReason())
+                                ? "Модель исчерпала лимит вывода (" + settings.maxOutputTokens()
+                                  + " токенов) до формирования ответа."
+                                : "Модель вернула пустой ответ";
+                        events.accept(new AgentEvent.AgentError(message));
+                        throw new IllegalStateException(message);
+                    }
+                    String finalContent = assistant.content();
+                    boolean blocked = false;
+                    if (invariants != null) {
+                        GuardResult guard = invariants.guard(session.id(), finalContent);
+                        if (guard.blocked()) {
+                            finalContent = guard.content();
+                            blocked = true;
+                            events.accept(new AgentEvent.InvariantBlocked(
+                                    guard.titles(), guard.count()));
+                        }
+                    }
+                    if (!blocked) {
+                        finalContent = brief(finalContent);
+                    }
+                    if (turn != null) {
+                        finalContent = turn.honest(finalContent);
+                        if (!turn.line().isBlank()) {
+                            finalContent = turn.line() + "\n\n" + finalContent;
+                        }
+                    }
+                    if (!finalContent.equals(assistant.content())) {
+                        messages.set(messages.size() - 1, new AgentMessage(
+                                assistant.id(), Role.ASSISTANT, finalContent, List.of(),
+                                null, null, result.usage(), assistant.createdAt()));
+                    }
+                    emitPipeline(turn, events);
+                    events.accept(new AgentEvent.TurnFinished(finalContent));
+                    finished = true;
+                    AgentSession updated = updated(session, messages);
+                    return new AgentTurnResult(updated, finalContent, total);
+                }
+
+                for (ToolCall call : result.toolCalls()) {
+                    if (++toolCalls > session.limits().maxToolCalls()) {
+                        events.accept(new AgentEvent.AgentError("Превышен лимит вызовов инструментов"));
+                        throw new IllegalStateException("Превышен лимит вызовов инструментов");
+                    }
+                    events.accept(new AgentEvent.ToolCallRequested(call));
+                    ToolResult toolResult = execute(call, session, userMessage, turn);
+                    events.accept(new AgentEvent.ToolResultReady(toolResult));
+                    emitPipeline(turn, events);
+                    messages.add(new AgentMessage(
+                            UUID.randomUUID().toString(), Role.TOOL,
+                            toolResult.content(), List.of(), toolResult.toolCallId(),
+                            toolResult.toolName(), null, Instant.now(clock)));
+                }
             }
 
-            for (ToolCall call : result.toolCalls()) {
-                if (++toolCalls > session.limits().maxToolCalls()) {
-                    events.accept(new AgentEvent.AgentError("Превышен лимит вызовов инструментов"));
-                    throw new IllegalStateException("Превышен лимит вызовов инструментов");
-                }
-                events.accept(new AgentEvent.ToolCallRequested(call));
-                ToolResult toolResult = execute(call, session, userMessage);
-                events.accept(new AgentEvent.ToolResultReady(toolResult));
-                messages.add(new AgentMessage(
-                        UUID.randomUUID().toString(), Role.TOOL,
-                        toolResult.content(), List.of(), toolResult.toolCallId(),
-                        toolResult.toolName(), null, Instant.now(clock)));
+            events.accept(new AgentEvent.AgentError("Превышен лимит шагов агента"));
+            throw new IllegalStateException("Превышен лимит шагов агента");
+        } catch (RuntimeException e) {
+            if (turn != null) {
+                turn.interrupted(e.getMessage());
+            }
+            throw e;
+        } finally {
+            if (turn != null && !finished) {
+                emitPipeline(turn, events);
             }
         }
+    }
 
-        events.accept(new AgentEvent.AgentError("Превышен лимит шагов агента"));
-        throw new IllegalStateException("Превышен лимит шагов агента");
+    private PipelineTurn startTurn(AgentSession session) {
+        return pipeline == null || pipeline.empty()
+                ? null : PipelineTurn.resume(pipeline, session.messages());
+    }
+
+    private boolean pipelineReady(PipelineDefinition definition) {
+        for (PipelineStep step : definition.steps()) {
+            ToolBinding binding = tools.find(step.tool()).orElse(null);
+            if (binding == null || !definition.server().equals(binding.source())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String pipelineBlock(PipelineTurn turn, boolean ready) {
+        PipelineDefinition definition = turn.definition();
+        String title = definition.title().isBlank() ? definition.id() : definition.title();
+        if (!ready) {
+            return "Процесс «" + title + "» недоступен: сервер «" + definition.server()
+                    + "» не подключён. Не выдумывай результат.";
+        }
+        StringBuilder steps = new StringBuilder();
+        for (PipelineStep step : definition.steps()) {
+            if (!steps.isEmpty()) {
+                steps.append(" → ");
+            }
+            steps.append(step.tool());
+        }
+        return "Процесс «" + title + "»: " + steps + ".\n"
+                + "На один запрос выполняй ровно один шаг процесса. Не выполняй "
+                + "следующий шаг без новой просьбы пользователя.\n"
+                + "После шага с canProceed=false остановись, назови шаг и причину "
+                + "и не вызывай следующие.\n"
+                + "Данные и служебные аргументы (process, limit, parentStepId) передаёт "
+                + "приложение: не передавай их и не придумывай.";
+    }
+
+    private static void emitPipeline(PipelineTurn turn, Consumer<AgentEvent> events) {
+        if (turn != null && turn.hasOutput()) {
+            events.accept(new AgentEvent.PipelineUpdated(turn.snapshot()));
+        }
     }
 
     /**
@@ -371,15 +463,27 @@ public final class DefaultAgentRuntime implements AgentRuntime {
         return text.isBlank() ? content : text;
     }
 
-    private ToolResult execute(ToolCall call, AgentSession session, String lastUserMessage) {
+    private ToolResult execute(ToolCall call, AgentSession session, String lastUserMessage,
+                               PipelineTurn turn) {
         ToolBinding binding = tools.find(call.name()).orElse(null);
         if (binding == null) {
             return new ToolResult(call.id(), call.name(),
                     "Неизвестный инструмент: " + call.name(), true);
         }
         ToolContext context = new ToolContext(session.id(), clock, lastUserMessage);
-        ToolResult result = invoker.invoke(binding, call.arguments(), context,
+        JsonNode arguments = call.arguments();
+        if (turn != null && turn.handles(binding)) {
+            PipelineTurn.Prepared prepared = turn.prepare(binding, arguments);
+            if (prepared.blocked()) {
+                return new ToolResult(call.id(), call.name(), prepared.reason(), true);
+            }
+            arguments = prepared.arguments();
+        }
+        ToolResult result = invoker.invoke(binding, arguments, context,
                 session.limits().toolTimeout());
+        if (turn != null && turn.handles(binding)) {
+            turn.after(binding.name(), result);
+        }
         return new ToolResult(call.id(), call.name(), result.content(), result.error());
     }
 

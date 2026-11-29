@@ -14,6 +14,7 @@ public sealed interface AgentEvent permits
         AgentEvent.FactsWarning,
         AgentEvent.AuxiliaryUsage,
         AgentEvent.InvariantBlocked,
+        AgentEvent.PipelineUpdated,
         AgentEvent.MemoryChanged,
         AgentEvent.TurnFinished,
         AgentEvent.AgentError {
@@ -56,6 +57,10 @@ public sealed interface AgentEvent permits
 
     /** Ответ заменён отказом: перечислены названия нарушенных инвариантов. */
     record InvariantBlocked(java.util.List<String> titles, int count) implements AgentEvent {
+    }
+
+    /** Цепочка шагов: старт, шаг, остановка или завершение. */
+    record PipelineUpdated(PipelineState state) implements AgentEvent {
     }
 
     /** Факт памяти создан, заменён, добавлен или отклонён как устаревший. */

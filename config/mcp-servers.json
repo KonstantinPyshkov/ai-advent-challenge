@@ -36,6 +36,21 @@
       "namespace": "collision",
       "excludeTools": [],
       "enabled": true
+    },
+    {
+      "name": "pipeline",
+      "runner": "docker",
+      "image": "huginn/mcp-pipeline:0.1.0",
+      "env": {
+        "HUGINN_PIPELINE_DB": "/data/pipeline.db"
+      },
+      "volumes": [
+        "huginn-mcp-pipeline:/data"
+      ],
+      "timeoutSeconds": 20,
+      "namespace": "collision",
+      "excludeTools": [],
+      "enabled": true
     }
   ]
 }

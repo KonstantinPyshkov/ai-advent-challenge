@@ -12,7 +12,9 @@ import ru.pyshkov.huginn.agent.AgentService;
 import ru.pyshkov.huginn.core.AgentEvent;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -129,6 +131,26 @@ public class ChatController {
                     Integer cached = usage.usage().cachedTokens();
                     data.put("cacheHitPercent", prompt == null || prompt == 0 || cached == null
                             ? null : Math.round(1000.0 * cached / prompt) / 10.0);
+                }
+                case AgentEvent.PipelineUpdated updated -> {
+                    name = "pipeline";
+                    var state = updated.state();
+                    data.put("processId", state.processId());
+                    data.put("title", state.title());
+                    data.put("state", state.state());
+                    data.put("line", state.line());
+                    List<Map<String, Object>> steps = new ArrayList<>();
+                    for (var step : state.steps()) {
+                        Map<String, Object> item = new LinkedHashMap<>();
+                        item.put("index", step.index());
+                        item.put("tool", step.tool());
+                        item.put("status", step.status());
+                        item.put("canProceed", step.canProceed());
+                        item.put("comment", step.comment());
+                        item.put("durationMs", step.durationMs());
+                        steps.add(item);
+                    }
+                    data.put("steps", steps);
                 }
                 case AgentEvent.InvariantBlocked blocked -> {
                     name = "invariant_blocked";

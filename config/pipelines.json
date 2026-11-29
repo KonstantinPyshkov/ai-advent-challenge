@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "default": "doc-brief",
+  "processes": [
+    {
+      "id": "doc-brief",
+      "title": "Выжимка по документам",
+      "server": "pipeline",
+      "steps": [
+        {"tool": "search", "args": {"limit": 3}},
+        {"tool": "summarize"},
+        {"tool": "save_to_file"}
+      ]
+    }
+  ]
+}

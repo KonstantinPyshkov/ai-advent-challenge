@@ -14,6 +14,8 @@ const state = {
   feedMode: 'tools',
   toolCards: new Map(),
   schedules: null,
+  pipeline: null,
+  pipelineConfig: null,
   scheduleOpenId: null,
   scheduleRefresh: null,
   stats: { turns: 0, steps: 0, prompt: 0, completion: 0, tps: null, lastTotal: 0,
@@ -205,6 +207,7 @@ async function openSession(id) {
       `чат создан с ${state.current.modelId} · текущая модель ${state.config?.model || '—'}`;
   }
   renderMessages();
+  rebuildPipeline();
   await refreshMetrics();
 }
 
@@ -394,6 +397,136 @@ function renderMcp() {
 
 /* ---------------- request body ---------------- */
 
+/* ---------------- цепочка ---------------- */
+
+async function loadPipelines() {
+  try {
+    state.pipelineConfig = await api('/api/pipelines');
+  } catch (e) {
+    state.pipelineConfig = null;
+  }
+}
+
+function pipelineStateLabel(value) {
+  return { RUNNING: 'идёт', DONE: 'завершена', STOPPED: 'остановлена',
+           INCOMPLETE: 'не завершена', BLOCKED: 'не выполнена' }[value] || '';
+}
+
+function pipelineStepLabel(value) {
+  return { PENDING: 'ожидает', OK: 'OK', EMPTY: 'пусто', ERROR: 'ошибка',
+           SKIPPED: 'пропущен', BLOCKED: 'заблокирован' }[value] || String(value || '');
+}
+
+function pipelineStepClass(value) {
+  if (value === 'ERROR') return 'bad';
+  if (value === 'EMPTY' || value === 'BLOCKED') return 'warn';
+  if (value === 'SKIPPED') return 'skip';
+  return '';
+}
+
+function renderPipeline(data) {
+  state.pipeline = data || null;
+  const box = $('pipeline');
+  if (!box) return;
+  if (!data || !data.state || data.state === 'NOT_STARTED') {
+    $('pipeline-title').textContent = '—';
+    $('pipeline-state').textContent = '';
+    $('pipeline-steps').innerHTML = '<div class="muted">цепочка не запускалась</div>';
+    $('pipeline-comment').textContent = '';
+    return;
+  }
+  $('pipeline-title').textContent = data.title || data.processId || '';
+  $('pipeline-state').textContent = pipelineStateLabel(data.state);
+  $('pipeline-steps').innerHTML = (data.steps || []).map(step => `
+    <div class="pipeline-step ${pipelineStepClass(step.status)}">
+      <span class="pipeline-index">${step.index + 1}</span>
+      <span class="pipeline-tool">${escapeHtml(step.tool)}</span>
+      <span class="pipeline-status">${pipelineStepLabel(step.status)}</span>
+      <span class="pipeline-time">${step.durationMs ? step.durationMs + ' мс' : ''}</span>
+    </div>
+    ${step.comment ? `<div class="pipeline-step-comment muted">${escapeHtml(step.comment)}</div>` : ''}`
+  ).join('');
+  $('pipeline-comment').textContent = data.line || '';
+}
+
+function rebuildPipeline() {
+  const config = state.pipelineConfig;
+  const messages = state.current?.messages || [];
+  if (!config || !messages.length) { renderPipeline(null); return; }
+
+  const processId = config.default || (config.processes?.[0]?.id);
+  const process = (config.processes || []).find(item => item.id === processId);
+  const stepsDef = process ? process.steps : [];
+  const found = [];
+  let blocked = null;
+  let line = '';
+
+  for (const message of messages) {
+    if (message.role === 'ASSISTANT' && message.content
+        && message.content.startsWith('Цепочка')) {
+      line = message.content.split('\n')[0].trim();
+      continue;
+    }
+    if (message.role !== 'TOOL' || !message.content) continue;
+    let data = null;
+    try {
+      data = JSON.parse(message.content);
+    } catch (e) {
+      data = null;
+    }
+    if (data && data.stepId && data.process === processId) {
+      const index = stepsDef.findIndex(step => step.tool === data.tool);
+      if (index === 0) {
+        found.length = 0;
+        found.push(data);
+      } else if (index === found.length) {
+        found.push(data);
+      }
+      continue;
+    }
+    if (message.toolName && (message.content.startsWith('вызов ')
+        || message.content.startsWith('На один запрос'))) {
+      blocked = { tool: message.toolName, comment: message.content };
+    }
+  }
+  if (!found.length && !blocked && !line) { renderPipeline(null); return; }
+
+  const steps = stepsDef.map((step, index) => {
+    const hit = found.find(item => item.tool === step.tool);
+    const isBlocked = !hit && blocked && blocked.tool === step.tool;
+    return {
+      index: step.index == null ? index : step.index,
+      tool: step.tool,
+      status: hit ? hit.status : (isBlocked ? 'BLOCKED' : 'PENDING'),
+      canProceed: hit ? !!hit.canProceed : false,
+      comment: hit ? (hit.comment || '') : (isBlocked ? blocked.comment : ''),
+      durationMs: hit ? (hit.durationMs || 0) : 0,
+      hit: !!hit
+    };
+  });
+  const stopAt = steps.findIndex(step => step.status === 'EMPTY' || step.status === 'ERROR');
+  steps.forEach((step, index) => {
+    if (!step.hit && step.status === 'PENDING') {
+      step.status = (stopAt >= 0 && index > stopAt) ? 'SKIPPED' : 'PENDING';
+    }
+    delete step.hit;
+  });
+  const allOk = steps.length > 0 && steps.every(step => step.status === 'OK');
+  let stateName;
+  if (allOk) stateName = 'DONE';
+  else if (stopAt >= 0 || line.includes('остановлена')) stateName = 'STOPPED';
+  else if ((!found.length && blocked) || line.includes('не выполнена')) stateName = 'BLOCKED';
+  else if (line.includes('не завершена')) stateName = 'INCOMPLETE';
+  else stateName = found.length ? 'INCOMPLETE' : 'NOT_STARTED';
+  renderPipeline({
+    processId,
+    title: process ? process.title : processId,
+    state: stateName,
+    steps,
+    line
+  });
+}
+
 async function openRequest() {
   if (!state.current) return;
   try {
@@ -523,6 +656,8 @@ function handleEvent(kind, payload, live, hooks) {
     }
     renderFeed();
     markPending(payload.id, false);
+  } else if (kind === 'pipeline') {
+    renderPipeline(payload);
   } else if (kind === 'usage') {
     state.stats.steps += 1;
     state.stats.prompt = payload.promptTokens || state.stats.prompt;
@@ -799,6 +934,7 @@ async function boot() {
   updateSummary();
   await loadMcp();
   await loadSchedules();
+  await loadPipelines();
   await loadSessions();
   await loadHealth();
   const compatible = state.sessions.find(isCompatible);
