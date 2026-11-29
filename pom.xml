@@ -24,6 +24,7 @@
         <module>huginn-core</module>
         <module>huginn-agent</module>
         <module>huginn-mcp</module>
+        <module>mcp/weather</module>
         <module>huginn-web</module>
     </modules>
 

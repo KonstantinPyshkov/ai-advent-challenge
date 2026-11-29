@@ -12,6 +12,15 @@
       "namespace": "collision",
       "excludeTools": [],
       "enabled": true
+    },
+    {
+      "name": "weather",
+      "runner": "docker",
+      "image": "huginn/mcp-weather:0.1.0",
+      "timeoutSeconds": 20,
+      "namespace": "collision",
+      "excludeTools": [],
+      "enabled": true
     }
   ]
 }

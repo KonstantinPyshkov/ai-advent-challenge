@@ -163,7 +163,7 @@ if curl -fsS --max-time 1 http://127.0.0.1:8080/api/health >/dev/null 2>&1; then
 fi
 
 echo "Собираю Huginn..."
-"$MVN" -q -Dmaven.repo.local="$ROOT/.m2repo" -pl huginn-web -am package -DskipTests
+"$MVN" -q -Dmaven.repo.local="$ROOT/.m2repo" -pl huginn-web,mcp/weather -am package -DskipTests
 
 echo "Запускаю Huginn..."
 java -jar "$JAR" --huginn.provider="$PROVIDER" --huginn.model="$MODEL" \

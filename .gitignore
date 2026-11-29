@@ -22,6 +22,7 @@ config/local.properties
 drafts/
 *.partial.json
 *.tmp
+.docker-tmp/
 
 # Helper logs; experiment logs are JSON and are committed
 *.log

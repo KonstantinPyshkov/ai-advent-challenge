@@ -24,6 +24,7 @@ short-term, working и long-term слои.
 - агентный цикл с tool calling;
 - инструменты `current_time`, `calculator`, `city_time`;
 - инструменты внешнего MCP-сервера (курсы ЦБ РФ) рядом с локальными;
+- собственный MCP-сервер погоды с инструментом `weather_forecast`;
 - компактное отображение вызовов инструментов в чате;
 - переименование и удаление сессий;
 - время отправки сообщений в чате;
@@ -61,7 +62,9 @@ short-term, working и long-term слои.
 ```text
 huginn-core    контракты и доменные типы
 huginn-agent   агентный цикл, инструменты, адаптеры Ollama/DeepSeek, SQLite-store
+huginn-mcp     клиент MCP, реестр серверов и адаптер инструментов
 huginn-web     Spring Boot REST/SSE и web-интерфейс
+mcp/weather    собственный MCP-сервер погоды (запускается в Docker)
 ```
 
 `AgentRuntime` управляет циклом и не знает про Ollama, HTTP и Spring.
