@@ -39,8 +39,12 @@ public final class RagStatusService {
      * @param strategy      стратегия нарезки
      * @param collection    основная коллекция
      * @param topK          число фрагментов
+     * @param retrieveTopK  кандидатов до фильтрации
+     * @param threshold     порог косинусной близости
      * @param points        точек в основной коллекции; {@code null}, если неизвестно
-     * @param indexChunks   чанков стратегии в SQLite-индексе
+     * @param indexChunks   чанков выбранной стратегии в SQLite-индексе
+     * @param structuralChunks чанков стратегии structural
+     * @param fixedChunks   чанков стратегии fixed
      * @param embeddingModel модель эмбеддингов
      * @param ollamaUp      Ollama отвечает и содержит модель
      * @param qdrantUp      Qdrant отвечает
@@ -53,8 +57,12 @@ public final class RagStatusService {
                          String strategy,
                          String collection,
                          int topK,
+                         int retrieveTopK,
+                         double threshold,
                          Integer points,
                          int indexChunks,
+                         int structuralChunks,
+                         int fixedChunks,
                          String embeddingModel,
                          boolean ollamaUp,
                          boolean qdrantUp,
@@ -96,12 +104,14 @@ public final class RagStatusService {
 
         if (!config.configured()) {
             return new Status(false, false, config.problem(), config.strategy(),
-                    config.collection(), config.topK(), null, 0, config.embeddingModel(),
+                    config.collection(), config.topK(), config.retrieveTopK(),
+                    config.scoreThreshold(), null, 0, 0, 0, config.embeddingModel(),
                     false, false, evalQuestions, lastEvalAt);
         }
         if (!config.enabled()) {
             return new Status(false, false, "RAG выключен в config/rag.json",
-                    config.strategy(), config.collection(), config.topK(), null, 0,
+                    config.strategy(), config.collection(), config.topK(),
+                    config.retrieveTopK(), config.scoreThreshold(), null, 0, 0, 0,
                     config.embeddingModel(), false, false, evalQuestions, lastEvalAt);
         }
 
@@ -158,9 +168,32 @@ public final class RagStatusService {
             reason = "Файл вопросов RAG-проверки не найден: " + config.evalQuestions();
         }
 
+        int structuralChunks = chunksOf("structural");
+        int fixedChunks = chunksOf("fixed");
+
         return new Status(true, reason == null, reason, config.strategy(),
-                config.collection(), config.topK(), points, indexChunks,
+                config.collection(), config.topK(), config.retrieveTopK(),
+                config.scoreThreshold(), points, indexChunks, structuralChunks, fixedChunks,
                 config.embeddingModel(), ollamaUp, qdrantUp, evalQuestions, lastEvalAt);
+    }
+
+    /**
+     * Число чанков стратегии по метаданным, с откатом на чтение чанков.
+     * Отсутствующая стратегия и ошибки чтения дают 0.
+     */
+    private int chunksOf(String strategy) {
+        if (store == null) {
+            return 0;
+        }
+        try {
+            DocumentIndexStore.StrategyMeta meta = store.meta(strategy);
+            if (meta != null) {
+                return meta.chunks();
+            }
+            return store.hasStrategy(strategy) ? store.readChunks(strategy).size() : 0;
+        } catch (RuntimeException e) {
+            return 0;
+        }
     }
 
     /**

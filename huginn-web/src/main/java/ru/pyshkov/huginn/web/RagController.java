@@ -10,35 +10,47 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import ru.pyshkov.huginn.agent.rag.RagEvalConfig;
 import ru.pyshkov.huginn.agent.rag.RagEvalLoader;
+import ru.pyshkov.huginn.agent.rag.RagEvalQuestion;
 import ru.pyshkov.huginn.agent.rag.RagEvaluation;
+import ru.pyshkov.huginn.agent.rag.RagExactLoader;
+import ru.pyshkov.huginn.agent.rag.RagExactQuestion;
+import ru.pyshkov.huginn.agent.rag.RagSearchComparison;
 import ru.pyshkov.huginn.core.ModelPort;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * RAG API: статус готовности и прогон 10 контрольных вопросов.
+ * RAG API: статус готовности, прогон 10 контрольных вопросов и сравнение
+ * четырёх режимов поиска на двух нарезках.
  *
  * <p>Прогон выполняется в общем executor приложения и отдаёт прогресс через
  * SSE. Одновременно разрешён только один прогон: второй запрос получает
  * событие {@code eval_error} с текстом «Прогон уже идёт».</p>
+ *
+ * <p>Сравнение поиска синхронное: HTTP-ответ один раз в конце, одновременный
+ * запуск защищён флагом и получает 409. Время выполнения ограничено настройками
+ * клиента автоматизации, а не сервера.</p>
  */
 @RestController
 @RequestMapping("/api/rag")
 public class RagController {
 
     private static final long EVAL_TIMEOUT_MS = 900_000L;
+    private static final System.Logger LOG = System.getLogger("huginn.rag");
 
     private final RagRuntime runtime;
     private final ModelPort model;
     private final ExecutorService executor;
     private final ObjectMapper json;
     private final AtomicBoolean running = new AtomicBoolean(false);
+    private final AtomicBoolean comparing = new AtomicBoolean(false);
 
     public RagController(RagRuntime runtime, ModelPort model,
                          ExecutorService executor, ObjectMapper json) {
@@ -52,6 +64,45 @@ public class RagController {
     @GetMapping("/status")
     public RagStatusService.Status status() {
         return runtime.status();
+    }
+
+    /**
+     * Сравнивает четыре режима поиска на двух стратегиях нарезки и возвращает
+     * отчёт одним JSON-ответом в конце.
+     */
+    @PostMapping("/compare")
+    public ResponseEntity<?> compare() {
+        if (!comparing.compareAndSet(false, true)) {
+            return ResponseEntity.status(409).body(error("Сравнение уже идёт"));
+        }
+        try {
+            RagConfig config = runtime.config();
+            if (!config.configured()) {
+                return ResponseEntity.status(500).body(error(config.problem()));
+            }
+            if (!config.enabled()) {
+                return ResponseEntity.status(500).body(error("RAG выключен в config/rag.json"));
+            }
+            RagSearchComparison comparison = runtime.comparison();
+            if (comparison == null) {
+                return ResponseEntity.status(500).body(error(
+                        "Сравнение поиска недоступно: нет индекса " + config.indexDb()));
+            }
+            List<RagEvalQuestion> main = new RagEvalLoader().load(
+                    Path.of(config.evalQuestions())).questions();
+            List<RagExactQuestion> exact = new RagExactLoader().load(
+                    Path.of(config.exactQuestions()));
+            RagSearchComparison.Report report = comparison.run(main, exact,
+                    progress -> LOG.log(System.Logger.Level.INFO,
+                            "Сравнение поиска: вопрос {0}/{1} {2} ({3})",
+                            progress.index(), progress.total(), progress.questionId(),
+                            progress.phase()));
+            return ResponseEntity.ok(report);
+        } catch (RuntimeException e) {
+            return ResponseEntity.status(500).body(error(message(e)));
+        } finally {
+            comparing.set(false);
+        }
     }
 
     /** Последний сохранённый отчёт или 404 с понятной ошибкой. */

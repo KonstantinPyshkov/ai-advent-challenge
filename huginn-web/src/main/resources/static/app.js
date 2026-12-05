@@ -594,57 +594,168 @@ function renderRagStatus() {
   } else {
     const parts = [];
     if (rag.qdrantUp) parts.push('Qdrant ✓');
-    if (rag.indexChunks != null) parts.push('индекс ' + fmtNumber(rag.indexChunks) + ' чанков');
-    if (rag.topK) parts.push('topK ' + rag.topK);
+    if (rag.structuralChunks != null) parts.push('structural ' + fmtNumber(rag.structuralChunks));
+    if (rag.fixedChunks != null) parts.push('fixed ' + fmtNumber(rag.fixedChunks));
+    if (rag.structuralChunks == null && rag.fixedChunks == null && rag.indexChunks != null) {
+      parts.push('индекс ' + fmtNumber(rag.indexChunks) + ' чанков');
+    }
+    if (rag.retrieveTopK && rag.topK) parts.push('topK ' + rag.retrieveTopK + '→' + rag.topK);
+    if (rag.threshold != null) parts.push('порог ' + formatScore(rag.threshold));
     if (rag.points != null) parts.push('точек ' + fmtNumber(rag.points));
     text = parts.join(' · ') || 'RAG готов';
   }
   status.textContent = text;
   status.classList.toggle('bad', !!rag.enabled && !rag.available);
   const usable = !!rag.enabled && !!rag.available;
+  const mode = $('rag-mode');
+  const index = $('rag-index');
   if (!state.streaming) {
     toggle.disabled = !usable;
     if (!usable) toggle.checked = false;
     toggle.title = usable
       ? 'Ответ только по найденным фрагментам'
       : (rag.reason || 'RAG недоступен');
+    if (mode) {
+      mode.disabled = !usable;
+      mode.title = usable ? 'Какие этапы выполняет поиск' : (rag.reason || 'RAG недоступен');
+    }
+    if (index) {
+      index.disabled = !usable;
+      index.title = usable ? 'По какой нарезке искать' : (rag.reason || 'RAG недоступен');
+    }
   }
 }
 
-function attachModeBadge(live, mode) {
-  if (!live || !live.el || live.modeBadge) return;
-  const badge = document.createElement('div');
-  badge.className = 'rag-mode ' + (mode === 'rag' ? 'rag-on' : 'rag-off');
-  badge.textContent = mode === 'rag' ? 'RAG' : 'без RAG';
-  live.el.prepend(badge);
-  live.modeBadge = badge;
+function originLabel(origin) {
+  if (origin === 'lexical') return 'лексика';
+  if (origin === 'both') return 'оба';
+  return 'вектор';
 }
 
-function attachRagContext(live, payload) {
-  attachModeBadge(live, 'rag');
-  const chunks = payload.chunks || [];
+function candidateStatusLabel(status, topK) {
+  if (status === 'context') return 'в контексте';
+  if (status === 'below-threshold') return 'ниже порога';
+  if (status === 'not-selected') return 'не вошёл в top-' + (topK || 5);
+  return status || '—';
+}
+
+function candidateScore(candidate) {
+  const vector = Number(candidate.vectorScore);
+  const lexical = Number(candidate.lexicalScore);
+  if (candidate.origin === 'lexical' && Number.isFinite(lexical)) return lexical;
+  if (Number.isFinite(vector) && vector > 0) return vector;
+  return Number.isFinite(lexical) ? lexical : 0;
+}
+
+function ragTraceText(payload) {
+  const stats = payload.stats || {};
+  const strategy = payload.strategy || '';
+  const vector = stats.vectorFound || 0;
+  const passed = stats.vectorPassed || 0;
+  const dropped = stats.vectorDropped || 0;
+  const lexical = stats.lexicalFound || 0;
+  const fused = stats.fused || 0;
+  const context = stats.context || 0;
+  const threshold = formatScore(payload.threshold);
+  if (payload.mode === 'vector') {
+    return `Только вектор · ${strategy} · вектор ${vector} → в контекст ${context}`;
+  }
+  if (payload.mode === 'vector-threshold') {
+    return `Вектор + порог · ${strategy} · вектор ${vector} → порог ${threshold}: ${passed}`
+      + ` → в контекст ${context} · отброшено ${dropped}`;
+  }
+  return `Вектор + лексика · ${strategy} · вектор ${vector} → порог ${threshold}: ${passed}`
+    + ` · лексика ${lexical} → объединено ${fused} → в контекст ${context}`;
+}
+
+function appendSourceRow(box, chunk) {
+  const origin = chunk.origin || 'vector';
+  const row = document.createElement('div');
+  row.className = 'rag-source';
+  row.dataset.chunkId = chunk.chunkId == null ? '' : chunk.chunkId;
+  row.dataset.origin = origin;
+  row.innerHTML = `<span class="rag-source-title">${escapeHtml(chunk.title || '—')}</span>
+    <span class="rag-source-section">· ${escapeHtml(cleanSection(chunk.section) || '—')}</span>
+    <span class="rag-source-score">· ${formatScore(chunk.score)}</span>`;
+  const badge = document.createElement('span');
+  badge.className = 'rag-badge rag-badge-' + origin;
+  badge.textContent = originLabel(origin);
+  row.appendChild(badge);
+  box.appendChild(row);
+}
+
+function appendCandidateRow(details, candidate, topK) {
+  const score = candidateScore(candidate);
+  const row = document.createElement('div');
+  row.className = 'rag-candidate';
+  row.dataset.chunkId = candidate.chunkId == null ? '' : candidate.chunkId;
+  row.dataset.origin = candidate.origin || 'vector';
+  row.dataset.status = candidate.status || '';
+  row.dataset.score = formatScore(score);
+  row.innerHTML = `<span class="rag-candidate-title">${escapeHtml(candidate.title || '—')}</span>
+    <span class="rag-candidate-section">· ${escapeHtml(cleanSection(candidate.section) || '—')}</span>
+    <span class="rag-candidate-score">· ${formatScore(score)}</span>
+    <span class="rag-candidate-status">· ${candidateStatusLabel(candidate.status, topK)}</span>`;
+  details.appendChild(row);
+}
+
+function attachSearchBlock(live, payload) {
+  if (!live || !live.el || !live.text) return;
+  const data = payload || {};
+  const stats = data.stats || {};
+  const chunks = data.chunks || [];
+  const candidates = data.candidates || [];
+  const topK = data.topK || 5;
+
   const box = document.createElement('div');
-  box.className = 'rag-sources';
+  box.className = 'rag-sources rag-search';
+
+  const trace = document.createElement('div');
+  trace.className = 'rag-trace';
+  trace.dataset.mode = data.mode || '';
+  trace.dataset.strategy = data.strategy || '';
+  trace.dataset.vector = stats.vectorFound == null ? '' : String(stats.vectorFound);
+  trace.dataset.passed = stats.vectorPassed == null ? '' : String(stats.vectorPassed);
+  trace.dataset.dropped = stats.vectorDropped == null ? '' : String(stats.vectorDropped);
+  trace.dataset.lexical = stats.lexicalFound == null ? '' : String(stats.lexicalFound);
+  trace.dataset.fused = stats.fused == null ? '' : String(stats.fused);
+  trace.dataset.context = stats.context == null ? '' : String(stats.context);
+  trace.textContent = ragTraceText(data);
+  box.appendChild(trace);
+
+  if (data.mode === 'full') {
+    const query = document.createElement('div');
+    query.className = 'rag-query';
+    query.textContent = data.rewriteChanged
+      ? 'поисковый запрос: ' + (data.query || '')
+      : 'запрос не изменён';
+    if (data.rewriteError) query.title = data.rewriteError;
+    box.appendChild(query);
+  }
+
   const head = document.createElement('div');
   head.className = 'rag-sources-head';
   head.textContent = `Источники (${chunks.length})`;
   box.appendChild(head);
+
   if (!chunks.length) {
     const empty = document.createElement('div');
-    empty.className = 'rag-source muted';
-    empty.textContent = 'ничего не найдено';
+    empty.className = 'rag-source rag-empty muted';
+    empty.textContent = 'по порогу ничего не прошло';
     box.appendChild(empty);
   }
-  chunks.forEach(chunk => {
-    const row = document.createElement('div');
-    row.className = 'rag-source';
-    row.dataset.chunkId = chunk.chunkId == null ? '' : chunk.chunkId;
-    row.innerHTML = `<span class="rag-source-title">${escapeHtml(chunk.title || '—')}</span>
-      <span class="rag-source-section">· ${escapeHtml(cleanSection(chunk.section) || '—')}</span>
-      <span class="rag-source-score">· ${formatScore(chunk.score)}</span>`;
-    box.appendChild(row);
-  });
-  live.el.appendChild(box);
+  chunks.forEach(chunk => appendSourceRow(box, chunk || {}));
+
+  const details = document.createElement('details');
+  details.className = 'rag-candidates';
+  const summary = document.createElement('summary');
+  summary.textContent = `Кандидаты (${candidates.length})`;
+  details.appendChild(summary);
+  candidates.forEach(candidate => appendCandidateRow(details, candidate || {}, topK));
+  box.appendChild(details);
+
+  live.el.querySelector('.rag-search')?.remove();
+  live.el.insertBefore(box, live.text);
 }
 
 /* ---------------- send ---------------- */
@@ -672,6 +783,8 @@ async function sendMessage() {
   if (!state.current) return;
 
   const useRag = !!$('rag-toggle')?.checked;
+  const ragMode = $('rag-mode')?.value || 'full';
+  const ragStrategy = $('rag-index')?.value || 'structural';
   state.streaming = true;
   input.value = '';
   input.disabled = true;
@@ -681,7 +794,6 @@ async function sendMessage() {
   $('messages').appendChild(userBubble(content));
   const live = createLiveAssistant();
   live.text.textContent = '…';
-  if (!useRag) attachModeBadge(live, 'no-rag');
   startActivity();
   $('messages').scrollTop = $('messages').scrollHeight;
 
@@ -692,7 +804,7 @@ async function sendMessage() {
     const response = await fetch(`/api/sessions/${state.current.id}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content, rag: useRag })
+      body: JSON.stringify({ content, rag: useRag, ragMode, ragStrategy })
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const reader = response.body.getReader();
@@ -784,12 +896,11 @@ function handleEvent(kind, payload, live, hooks) {
     warning.classList.remove('hidden');
     pushFeed({ kind: 'error', time: timeNow(), text: 'контекст близок к лимиту', meta: '' });
   } else if (kind === 'rag_context') {
-    attachRagContext(live, payload);
+    attachSearchBlock(live, payload);
     const count = (payload.chunks || []).length;
     pushFeed({ kind: 'muted', time: timeNow(), text: `RAG · источников ${count}`, meta: '' });
     live.text.textContent = '…';
   } else if (kind === 'rag_error') {
-    attachModeBadge(live, 'rag');
     const message = String(payload.message || 'RAG-поиск не удался');
     live.text.textContent = 'Ошибка RAG: '
       + (message.length > 400 ? message.slice(0, 400) + '…' : message);

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "enabled": false,
+  "server": "monitor",
+  "collectTool": "collect_quote",
+  "saveTool": "save_quote",
+  "readTool": "read_period",
+  "defaultPair": "ETHUSD",
+  "defaultCollectSeconds": 30,
+  "defaultSummarySeconds": 120,
+  "minCollectSeconds": 5,
+  "toolTimeoutSeconds": 15
+}

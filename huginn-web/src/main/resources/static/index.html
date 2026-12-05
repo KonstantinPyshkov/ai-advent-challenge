@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Huginn</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563eb'/%3E%3Ctext x='32' y='43' font-family='Helvetica,Arial' font-size='30' font-weight='700' fill='white' text-anchor='middle'%3EH%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="/styles.css?v=day22">
+<link rel="stylesheet" href="/styles.css?v=day23">
 </head>
 <body>
 <div id="app">
@@ -80,6 +80,22 @@
       <label class="rag-toggle-row" title="Ответ только по найденным фрагментам">
         <input id="rag-toggle" type="checkbox" disabled>
         <span>Искать по локальной базе</span>
+      </label>
+      <label class="rag-select-row" title="Какие этапы выполняет поиск">
+        <span>Режим</span>
+        <select id="rag-mode" disabled>
+          <option value="full" selected>Вектор + лексика + переформулировка</option>
+          <option value="vector-lexical">Вектор + лексика</option>
+          <option value="vector-threshold">Вектор + порог</option>
+          <option value="vector">Только вектор</option>
+        </select>
+      </label>
+      <label class="rag-select-row" title="По какой нарезке искать">
+        <span>Нарезка</span>
+        <select id="rag-index" disabled>
+          <option value="structural" selected>structural</option>
+          <option value="fixed">fixed</option>
+        </select>
       </label>
       <div id="rag-status" class="muted">—</div>
     </section>
@@ -163,6 +179,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=day22"></script>
+<script src="/app.js?v=day23"></script>
 </body>
 </html>

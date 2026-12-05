@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import ru.pyshkov.huginn.agent.AgentService;
 import ru.pyshkov.huginn.agent.InMemoryConversationStore;
+import ru.pyshkov.huginn.agent.index.DocumentIndexStore;
 import ru.pyshkov.huginn.agent.index.OllamaEmbeddingPort;
 import ru.pyshkov.huginn.agent.index.SqliteDocumentIndexStore;
 import ru.pyshkov.huginn.agent.jobs.JobRegistry;
@@ -15,8 +16,13 @@ import ru.pyshkov.huginn.agent.jobs.QuoteMonitorJob;
 import ru.pyshkov.huginn.agent.jobs.ScheduleConfig;
 import ru.pyshkov.huginn.agent.jobs.ScheduleService;
 import ru.pyshkov.huginn.agent.jobs.ScheduleStore;
+import ru.pyshkov.huginn.agent.rag.LexicalIndexProvider;
 import ru.pyshkov.huginn.agent.rag.QdrantVectorIndex;
+import ru.pyshkov.huginn.agent.rag.QueryRewriter;
 import ru.pyshkov.huginn.agent.rag.RagEvaluation;
+import ru.pyshkov.huginn.agent.rag.RagSearchComparison;
+import ru.pyshkov.huginn.agent.rag.RagSearchConfig;
+import ru.pyshkov.huginn.agent.rag.RagSearchPipeline;
 import ru.pyshkov.huginn.agent.rag.RagService;
 import ru.pyshkov.huginn.agent.store.SqliteConversationStore;
 import ru.pyshkov.huginn.agent.store.SqliteInvariantStore;
@@ -362,11 +368,56 @@ public class HuginnApplication {
                 config.fixedCollection(), config.topK(), Path.of(config.evalResults()));
     }
 
+    /** Параметры двухэтапного поиска из тех же полей конфига, что читает статус. */
+    @Bean
+    RagSearchConfig ragSearchConfig(RagConfig config) {
+        return new RagSearchConfig(config.retrieveTopK(), config.topK(),
+                config.scoreThreshold(), config.rrfK(), config.vectorWeight(),
+                config.lexicalWeight(), config.rewriteTimeoutSeconds(),
+                config.rewriteMaxTokens());
+    }
+
+    /** Лексический поиск читает чанки из локального индекса, поэтому нужен индекс. */
+    @Bean
+    @Conditional(RagIndexPresentCondition.class)
+    LexicalIndexProvider lexicalIndexProvider(DocumentIndexStore store) {
+        return new LexicalIndexProvider(store);
+    }
+
+    /** Переформулировка запроса моделью: таймаут и лимит токенов из конфига. */
+    @Bean
+    QueryRewriter ragQueryRewriter(ModelPort model, RagConfig config) {
+        return new QueryRewriter(model, Duration.ofSeconds(config.rewriteTimeoutSeconds()),
+                config.rewriteMaxTokens());
+    }
+
+    @Bean
+    @Conditional(RagIndexPresentCondition.class)
+    RagSearchPipeline ragSearchPipeline(RagService ragService, LexicalIndexProvider lexical,
+                                        QueryRewriter ragQueryRewriter,
+                                        RagSearchConfig ragSearchConfig) {
+        return new RagSearchPipeline(ragService, lexical, ragQueryRewriter, ragSearchConfig);
+    }
+
+    /** Сравнение четырёх режимов на обеих нарезках; пишет отчёт в compareResults. */
+    @Bean
+    @Conditional(RagIndexPresentCondition.class)
+    RagSearchComparison ragSearchComparison(RagSearchPipeline pipeline,
+                                            DocumentIndexStore store,
+                                            RagSearchConfig ragSearchConfig,
+                                            RagConfig config) {
+        return new RagSearchComparison(pipeline, store, ragSearchConfig, config.collection(),
+                config.fixedCollection(), Path.of(config.compareResults()));
+    }
+
     @Bean
     RagRuntime ragRuntime(RagConfig config, RagService service, QdrantVectorIndex index,
                           ObjectProvider<SqliteDocumentIndexStore> stores,
-                          ObjectProvider<RagEvaluation> evaluations) {
+                          ObjectProvider<RagEvaluation> evaluations,
+                          ObjectProvider<RagSearchPipeline> pipelines,
+                          ObjectProvider<RagSearchComparison> comparisons) {
         return new RagRuntime(config, service, evaluations.getIfAvailable(),
+                pipelines.getIfAvailable(), comparisons.getIfAvailable(),
                 stores.getIfAvailable(), index);
     }
 

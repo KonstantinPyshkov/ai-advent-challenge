@@ -3,6 +3,7 @@ package ru.pyshkov.huginn.web;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import ru.pyshkov.huginn.agent.rag.RagSearchConfig;
 
 import java.io.IOException;
 import java.net.URI;
@@ -20,7 +21,13 @@ import java.nio.file.Path;
  *
  * <p>Проверяются: version, enabled, абсолютные/относительные HTTP(S)-адреса
  * Qdrant и Ollama, непустые модели и стратегия, {@code topK} в диапазоне 1..20,
- * имена коллекций и пути к файлам.</p>
+ * имена коллекций и пути к файлам. Параметры двухэтапного поиска
+ * ({@code retrieveTopK}, {@code scoreThreshold}, {@code rrfK}, веса,
+ * переформулировка) необязательны: без них берутся дефолты
+ * {@link RagSearchConfig#defaults()}, поэтому старый JSON читается как раньше.
+ * Пути {@code exactQuestions} и {@code compareResults} тоже необязательны:
+ * без них берутся {@link RagConfig#DEFAULT_EXACT_QUESTIONS} и
+ * {@link RagConfig#DEFAULT_COMPARE_RESULTS}.</p>
  */
 public final class RagConfigLoader {
 
@@ -97,10 +104,65 @@ public final class RagConfigLoader {
         String indexDb = filePath(root, "indexDb");
         String evalQuestions = filePath(root, "evalQuestions");
         String evalResults = filePath(root, "evalResults");
+        String exactQuestions = optionalFilePath(root, "exactQuestions",
+                RagConfig.DEFAULT_EXACT_QUESTIONS);
+        String compareResults = optionalFilePath(root, "compareResults",
+                RagConfig.DEFAULT_COMPARE_RESULTS);
+        RagSearchConfig search = searchConfig(root, topK);
 
         return new RagConfig(version, enabled, qdrantUrl, ollamaUrl, embeddingModel,
-                strategy, collection, fixedCollection, topK, indexDb, evalQuestions,
-                evalResults, null);
+                strategy, collection, fixedCollection, topK, search.retrieveTopK(),
+                search.scoreThreshold(), search.rrfK(), search.vectorWeight(),
+                search.lexicalWeight(), search.rewriteTimeoutSeconds(),
+                search.rewriteMaxTokens(), indexDb, evalQuestions, evalResults,
+                exactQuestions, compareResults, null);
+    }
+
+    /** Необязательные параметры поиска: отсутствующие ключи получают дефолты. */
+    private static RagSearchConfig searchConfig(JsonNode root, int topK) {
+        RagSearchConfig defaults = RagSearchConfig.defaults();
+        int retrieveTopK = optionalInt(root, "retrieveTopK", defaults.retrieveTopK());
+        double scoreThreshold = optionalDouble(root, "scoreThreshold",
+                defaults.scoreThreshold());
+        int rrfK = optionalInt(root, "rrfK", defaults.rrfK());
+        double vectorWeight = optionalDouble(root, "vectorWeight", defaults.vectorWeight());
+        double lexicalWeight = optionalDouble(root, "lexicalWeight", defaults.lexicalWeight());
+        int rewriteTimeoutSeconds = optionalInt(root, "rewriteTimeoutSeconds",
+                defaults.rewriteTimeoutSeconds());
+        int rewriteMaxTokens = optionalInt(root, "rewriteMaxTokens",
+                defaults.rewriteMaxTokens());
+        try {
+            return new RagSearchConfig(retrieveTopK, topK, scoreThreshold, rrfK,
+                    vectorWeight, lexicalWeight, rewriteTimeoutSeconds, rewriteMaxTokens);
+        } catch (IllegalArgumentException e) {
+            throw new Problem("Некорректные параметры поиска RAG: " + e.getMessage());
+        }
+    }
+
+    private static int optionalInt(JsonNode root, String field, int fallback) {
+        JsonNode node = root.get(field);
+        if (node == null || node.isNull()) {
+            return fallback;
+        }
+        if (!node.isIntegralNumber()) {
+            throw new Problem("Поле " + field + " в конфигурации RAG должно быть целым числом");
+        }
+        return node.asInt();
+    }
+
+    private static double optionalDouble(JsonNode root, String field, double fallback) {
+        JsonNode node = root.get(field);
+        if (node == null || node.isNull()) {
+            return fallback;
+        }
+        if (!node.isNumber()) {
+            throw new Problem("Поле " + field + " в конфигурации RAG должно быть числом");
+        }
+        double value = node.asDouble();
+        if (!Double.isFinite(value)) {
+            throw new Problem("Поле " + field + " в конфигурации RAG должно быть конечным числом");
+        }
+        return value;
     }
 
     private static String requiredText(JsonNode root, String field) {
@@ -156,6 +218,26 @@ public final class RagConfigLoader {
                 throw new Problem("Поле " + field + " в конфигурации RAG содержит "
                         + "некорректное имя коллекции: " + value);
             }
+        }
+        return value;
+    }
+
+    /** Необязательный путь к файлу: отсутствующий ключ получает значение по умолчанию. */
+    private static String optionalFilePath(JsonNode root, String field, String fallback) {
+        JsonNode node = root.get(field);
+        if (node == null || node.isNull()) {
+            return fallback;
+        }
+        if (!node.isTextual() || node.asText().isBlank()) {
+            throw new Problem("Поле " + field + " в конфигурации RAG должно быть "
+                    + "непустым путём к файлу");
+        }
+        String value = node.asText().strip();
+        try {
+            Path.of(value);
+        } catch (InvalidPathException e) {
+            throw new Problem("Поле " + field + " в конфигурации RAG содержит "
+                    + "некорректный путь: " + value);
         }
         return value;
     }

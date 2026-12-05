@@ -81,13 +81,28 @@ public final class RagService implements RagRetriever {
 
     @Override
     public List<ScoredChunk> search(float[] vector, String collection) {
+        return search(vector, collection, topK);
+    }
+
+    /**
+     * Ищет до {@code limit} чанков в указанной коллекции.
+     *
+     * @param vector     вектор запроса
+     * @param collection коллекция; пустое имя означает коллекцию по умолчанию
+     * @param limit      максимум результатов, 1..100
+     * @return найденные чанки в порядке убывания близости
+     */
+    public List<ScoredChunk> search(float[] vector, String collection, int limit) {
         if (vector == null || vector.length == 0) {
             throw new IllegalArgumentException("Вектор запроса обязателен и не может быть пустым");
+        }
+        if (limit < 1 || limit > 100) {
+            throw new IllegalArgumentException("limit должен быть от 1 до 100: " + limit);
         }
         String target = collection == null || collection.isBlank() ? this.collection : collection;
         List<ScoredChunk> found;
         try {
-            found = index.search(target, vector, topK);
+            found = index.search(target, vector, limit);
         } catch (RuntimeException e) {
             throw new RagException("Не удалось выполнить поиск в коллекции " + target
                     + ": " + message(e), e);
@@ -101,8 +116,8 @@ public final class RagService implements RagRetriever {
                 copy.add(chunk);
             }
         }
-        if (copy.size() > topK) {
-            copy = copy.subList(0, topK);
+        if (copy.size() > limit) {
+            copy = copy.subList(0, limit);
         }
         return List.copyOf(copy);
     }
@@ -114,8 +129,20 @@ public final class RagService implements RagRetriever {
 
     @Override
     public List<ScoredChunk> retrieve(String question, String collection) {
+        return retrieve(question, collection, topK);
+    }
+
+    /**
+     * Возвращает вектор вопроса и до {@code limit} чанков указанной коллекции.
+     *
+     * @param question   вопрос
+     * @param collection коллекция; пустое имя означает коллекцию по умолчанию
+     * @param limit      максимум результатов, 1..100
+     * @return найденные чанки
+     */
+    public List<ScoredChunk> retrieve(String question, String collection, int limit) {
         float[] vector = embed(question);
-        return search(vector, collection);
+        return search(vector, collection, limit);
     }
 
     /** Ищет topK чанков в коллекции по умолчанию. */

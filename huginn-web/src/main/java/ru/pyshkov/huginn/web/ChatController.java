@@ -10,12 +10,14 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import ru.pyshkov.huginn.agent.AgentService;
 import ru.pyshkov.huginn.agent.rag.RagPromptBuilder;
-import ru.pyshkov.huginn.agent.rag.RagService;
+import ru.pyshkov.huginn.agent.rag.RagSearchPipeline;
 import ru.pyshkov.huginn.agent.rag.ScoredChunk;
+import ru.pyshkov.huginn.agent.rag.SearchMode;
 import ru.pyshkov.huginn.core.AgentEvent;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,7 +51,8 @@ public class ChatController {
         executor.submit(() -> {
             try {
                 if (withRag) {
-                    String block = ragBlock(emitter, content);
+                    String block = ragBlock(emitter, content, request.ragMode(),
+                            request.ragStrategy());
                     if (block == null) {
                         // rag_error уже отправлен: без RAG не отвечаем.
                         emitter.complete();
@@ -80,44 +83,123 @@ public class ChatController {
         return emitter;
     }
 
+    /** Стратегия структурной нарезки. */
+    private static final String STRATEGY_STRUCTURAL = "structural";
+    /** Стратегия фиксированной нарезки. */
+    private static final String STRATEGY_FIXED = "fixed";
+
     /**
-     * Ищет фрагменты и отправляет {@code rag_context}.
+     * Выполняет двухэтапный поиск и отправляет {@code rag_context}.
      *
      * @return системный блок для агента или {@code null}, если отправлен
      *         {@code rag_error} и отвечать без RAG нельзя
      */
-    private String ragBlock(SseEmitter emitter, String content) {
-        RagService retriever = rag.service();
-        if (retriever == null) {
-            RagConfig config = rag.config();
+    private String ragBlock(SseEmitter emitter, String content, String ragMode,
+                            String ragStrategy) {
+        RagConfig config = rag.config();
+        RagSearchPipeline pipeline = rag.pipeline();
+        if (pipeline == null) {
             String reason = config == null ? null : config.disabledReason();
-            emit(emitter, "rag_error", Map.of("message", "RAG недоступен: "
-                    + (reason == null || reason.isBlank() ? "конфигурация не загружена" : reason)));
+            emit(emitter, "rag_error", Map.of("message", "RAG-поиск недоступен"
+                    + (reason == null || reason.isBlank() ? "" : ": " + reason)));
             return null;
         }
-        List<ScoredChunk> chunks;
+        SearchMode mode;
         try {
-            chunks = retriever.retrieve(content);
+            mode = ragMode == null ? SearchMode.FULL : SearchMode.fromId(ragMode);
+        } catch (IllegalArgumentException e) {
+            emit(emitter, "rag_error", Map.of("message", message(e)));
+            return null;
+        }
+        String rawStrategy = ragStrategy == null ? config.strategy() : ragStrategy;
+        String strategy = rawStrategy == null ? "" : rawStrategy.strip();
+        if (!STRATEGY_STRUCTURAL.equals(strategy) && !STRATEGY_FIXED.equals(strategy)) {
+            emit(emitter, "rag_error", Map.of("message", "Неизвестная нарезка RAG: "
+                    + (strategy.isBlank() ? "пусто" : strategy)
+                    + ". Допустимые: structural, fixed"));
+            return null;
+        }
+        String collection = STRATEGY_FIXED.equals(strategy)
+                ? config.fixedCollection() : config.collection();
+
+        RagSearchPipeline.PreparedQuery prepared;
+        RagSearchPipeline.SearchResult result;
+        try {
+            prepared = pipeline.prepare(content, mode.rewrite());
+            result = pipeline.search(prepared, mode, strategy, collection);
         } catch (RuntimeException e) {
             emit(emitter, "rag_error", Map.of("message",
                     "RAG-поиск не удался: " + message(e)));
             return null;
         }
-        List<Map<String, Object>> items = new ArrayList<>(chunks.size());
-        for (ScoredChunk chunk : chunks) {
+
+        emit(emitter, "rag_context", payload(prepared, result, mode, strategy, collection));
+        RagPromptBuilder builder = new RagPromptBuilder();
+        return result.context().isEmpty()
+                ? builder.withoutContext()
+                : builder.withContext(result.context());
+    }
+
+    /** Payload {@code rag_context}: трассировка, источники и кандидаты без текстов. */
+    private static Map<String, Object> payload(RagSearchPipeline.PreparedQuery prepared,
+                                               RagSearchPipeline.SearchResult result,
+                                               SearchMode mode, String strategy,
+                                               String collection) {
+        RagSearchPipeline.SearchStats stats = result.stats();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("mode", mode.id());
+        payload.put("strategy", strategy);
+        payload.put("collection", collection);
+        payload.put("threshold", stats.threshold());
+        payload.put("retrieveTopK", stats.retrieveTopK());
+        payload.put("topK", stats.topK());
+        payload.put("query", prepared.query());
+        payload.put("original", prepared.original());
+        payload.put("rewriteChanged", stats.rewriteChanged());
+        payload.put("rewriteError", stats.rewriteError());
+
+        Map<String, Object> counters = new LinkedHashMap<>();
+        counters.put("vectorFound", stats.vectorFound());
+        counters.put("vectorPassed", stats.vectorPassed());
+        counters.put("vectorDropped", stats.vectorDropped());
+        counters.put("lexicalFound", stats.lexicalFound());
+        counters.put("fused", stats.fused());
+        counters.put("context", stats.context());
+        payload.put("stats", counters);
+
+        Map<String, String> originById = new HashMap<>();
+        for (RagSearchPipeline.SearchCandidate candidate : result.candidates()) {
+            originById.put(candidate.chunkId(), candidate.origin());
+        }
+        List<Map<String, Object>> chunks = new ArrayList<>(result.context().size());
+        for (ScoredChunk chunk : result.context()) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("chunkId", chunk.chunkId());
             item.put("title", chunk.title());
             item.put("section", chunk.section());
             item.put("source", chunk.source());
             item.put("score", chunk.score());
-            items.add(item);
+            item.put("origin", originById.getOrDefault(chunk.chunkId(), "vector"));
+            chunks.add(item);
         }
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("mode", "rag");
-        payload.put("chunks", items);
-        emit(emitter, "rag_context", payload);
-        return new RagPromptBuilder().withContext(chunks);
+        payload.put("chunks", chunks);
+
+        List<Map<String, Object>> candidates = new ArrayList<>(result.candidates().size());
+        for (RagSearchPipeline.SearchCandidate candidate : result.candidates()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("chunkId", candidate.chunkId());
+            item.put("title", candidate.title());
+            item.put("section", candidate.section());
+            item.put("source", candidate.source());
+            item.put("vectorScore", candidate.vectorScore());
+            item.put("lexicalScore", candidate.lexicalScore());
+            item.put("origin", candidate.origin());
+            item.put("status", candidate.status());
+            item.put("rank", candidate.rank());
+            candidates.add(item);
+        }
+        payload.put("candidates", candidates);
+        return payload;
     }
 
     private void emit(SseEmitter emitter, String name, Object payload) {
@@ -258,9 +340,15 @@ public class ChatController {
     /**
      * Запрос сообщения.
      *
-     * @param content текст сообщения
-     * @param rag     использовать ли RAG; {@code null} и {@code false} — без RAG
+     * @param content     текст сообщения
+     * @param rag         использовать ли RAG; {@code null} и {@code false} — без RAG
+     * @param ragMode     режим поиска {@code vector}, {@code vector-threshold},
+     *                    {@code vector-lexical} или {@code full};
+     *                    {@code null} — {@code full}
+     * @param ragStrategy нарезка {@code structural} или {@code fixed};
+     *                    {@code null} — стратегия из конфига
      */
-    public record MessageRequest(String content, Boolean rag) {
+    public record MessageRequest(String content, Boolean rag, String ragMode,
+                                 String ragStrategy) {
     }
 }

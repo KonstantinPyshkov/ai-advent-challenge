@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "questions": [
+    {
+      "id": "x1-tool-calls-request",
+      "question": "Как в запросе Ollama передаются tool_calls?",
+      "source": "data/documents/OllamaModelPort.java",
+      "anchor": "node.putArray(\"tool_calls\")",
+      "expected": "tool_calls передаются массивом в сообщении."
+    },
+    {
+      "id": "x2-tool-name",
+      "question": "Как в сообщении Ollama передаётся имя инструмента (tool_name)?",
+      "source": "data/documents/OllamaModelPort.java",
+      "anchor": "node.put(\"tool_name\"",
+      "expected": "tool_name передаётся в сообщении с ролью tool."
+    },
+    {
+      "id": "x3-cbr-version",
+      "question": "Какая версия Docker-образа MCP-сервера ЦБ РФ указана в README (huginn/mcp-cbr)?",
+      "source": "data/documents/config-README.md",
+      "anchor": "docker build -t huginn/mcp-cbr:0.1.11",
+      "expected": "Версия 0.1.11."
+    }
+  ]
+}

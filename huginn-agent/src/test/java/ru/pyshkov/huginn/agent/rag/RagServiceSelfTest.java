@@ -15,6 +15,7 @@ public final class RagServiceSelfTest {
         embedsQuestion();
         retrievesWithConfiguredTopK();
         truncatesToTopK();
+        limitIsApplied();
         blankCollectionUsesDefault();
         emptyEmbeddingIsReported();
         emptyVectorIsReported();
@@ -67,6 +68,30 @@ public final class RagServiceSelfTest {
         List<ScoredChunk> found = service.retrieve("вопрос", "huginn_structural");
         require(found.size() == 1, "topK не ограничил выдачу: " + found.size());
         require("c1".equals(found.get(0).chunkId()), "порядок выдачи нарушен");
+    }
+
+    private static void limitIsApplied() {
+        FakeEmbeddings embeddings = new FakeEmbeddings();
+        FakeIndex index = new FakeIndex();
+        List<ScoredChunk> many = new ArrayList<>();
+        for (int number = 1; number <= 25; number++) {
+            many.add(new ScoredChunk("c" + number, "structural", "a.md", "a.md",
+                    "Раздел", "текст", 1.0 - number * 0.01));
+        }
+        index.result = List.copyOf(many);
+        RagService service = new RagService(embeddings, index, "huginn_structural", 2);
+
+        List<ScoredChunk> found = service.search(new float[]{0.1f}, "huginn_fixed", 20);
+        require(found.size() == 20, "limit не применился: " + found.size());
+        require(index.topKs.equals(List.of(20)), "limit не передан в индекс: " + index.topKs);
+
+        List<ScoredChunk> retrieved = service.retrieve("вопрос", "huginn_fixed", 3);
+        require(retrieved.size() == 3, "retrieve limit: " + retrieved.size());
+        require(embeddings.requests.size() == 1, "эмбеддинг вызван не один раз");
+
+        expectIllegal(() -> service.search(new float[]{0.1f}, "huginn_fixed", 0));
+        expectIllegal(() -> service.search(new float[]{0.1f}, "huginn_fixed", 101));
+        expectIllegal(() -> service.retrieve("вопрос", "huginn_fixed", 101));
     }
 
     private static void blankCollectionUsesDefault() {
