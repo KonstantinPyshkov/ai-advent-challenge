@@ -549,3 +549,62 @@ html, body {
 .rag-source-title { color: var(--ink); }
 .rag-source-section { color: var(--muted); }
 .rag-source-score { color: var(--accent); font-variant-numeric: tabular-nums; }
+
+/* ---------- RAG: обязательные источники ответа и цитаты ---------- */
+
+.rag-source-index { color: var(--muted); font-variant-numeric: tabular-nums; }
+.rag-source-chunk { color: var(--muted); overflow-wrap: anywhere; }
+.rag-parse-error { font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
+
+.rag-citations {
+  align-self: stretch;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: rgba(17, 28, 51, .7);
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.rag-citations-head { color: var(--ink); font-size: 10.5px; font-weight: 600; margin-bottom: 2px; }
+.rag-quote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--body);
+}
+.rag-quote-text { overflow-wrap: anywhere; }
+.rag-quote-index { color: var(--accent); font-variant-numeric: tabular-nums; }
+.rag-quote-badge {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.5;
+}
+.rag-quote-badge.ok { color: var(--ok); border-color: rgba(52, 211, 153, .45); }
+.rag-quote-badge.bad { color: var(--danger); border-color: rgba(248, 113, 113, .45); }
+.rag-citations-summary { color: var(--muted); font-size: 10px; margin-top: 2px; }
+
+.rag-refusal {
+  align-self: stretch;
+  border: 1px solid rgba(251, 191, 36, .4);
+  border-radius: 9px;
+  background: rgba(251, 191, 36, .07);
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rag-refusal-reason { color: var(--warm); font-size: 10.5px; font-weight: 600; }
+.rag-refusal-text {
+  color: var(--body);
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}

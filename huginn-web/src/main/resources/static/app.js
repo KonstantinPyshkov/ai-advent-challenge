@@ -668,19 +668,61 @@ function ragTraceText(payload) {
     + ` · лексика ${lexical} → объединено ${fused} → в контекст ${context}`;
 }
 
-function appendSourceRow(box, chunk) {
-  const origin = chunk.origin || 'vector';
+function appendSourceRow(box, chunk, index) {
+  const data = chunk || {};
+  const origin = data.origin || 'vector';
+  const section = cleanSection(data.section);
+  const chunkId = data.chunkId == null ? '' : String(data.chunkId);
   const row = document.createElement('div');
   row.className = 'rag-source';
-  row.dataset.chunkId = chunk.chunkId == null ? '' : chunk.chunkId;
+  row.dataset.index = index == null ? '' : String(index);
+  row.dataset.source = data.source || '';
+  row.dataset.chunkId = chunkId;
+  row.dataset.section = section;
+  row.dataset.score = formatScore(data.score);
   row.dataset.origin = origin;
-  row.innerHTML = `<span class="rag-source-title">${escapeHtml(chunk.title || '—')}</span>
-    <span class="rag-source-section">· ${escapeHtml(cleanSection(chunk.section) || '—')}</span>
-    <span class="rag-source-score">· ${formatScore(chunk.score)}</span>`;
+  if (data.title) row.title = String(data.title);
+  row.innerHTML = `<span class="rag-source-index">[${index == null ? '?' : index}]</span>
+    <span class="rag-source-title">${escapeHtml(data.source || data.title || '—')}</span>
+    <span class="rag-source-section">· ${escapeHtml(section || '—')}</span>
+    <span class="rag-source-chunk">· chunk ${escapeHtml(chunkId || '—')}</span>
+    <span class="rag-source-score">· ${formatScore(data.score)}</span>`;
   const badge = document.createElement('span');
   badge.className = 'rag-badge rag-badge-' + origin;
   badge.textContent = originLabel(origin);
   row.appendChild(badge);
+  box.appendChild(row);
+}
+
+/** Источник, который вернула модель: score/origin подставляются по chunkId. */
+function appendEvidenceSourceRow(box, source, chunkIndex) {
+  const data = source || {};
+  const chunkId = data.chunkId == null ? '' : String(data.chunkId);
+  const known = chunkId ? chunkIndex.get(chunkId) : null;
+  const origin = (known && known.origin) || data.origin || '';
+  const score = known && Number.isFinite(Number(known.score)) ? known.score : data.score;
+  const index = data.index == null || data.index === 0
+    ? (known ? known.index : (data.index || '')) : data.index;
+  const section = cleanSection(data.section);
+  const row = document.createElement('div');
+  row.className = 'rag-source';
+  row.dataset.index = index == null ? '' : String(index);
+  row.dataset.source = data.source || '';
+  row.dataset.chunkId = chunkId;
+  row.dataset.section = section;
+  row.dataset.score = formatScore(score);
+  row.dataset.origin = origin;
+  row.innerHTML = `<span class="rag-source-index">[${index || '?'}]</span>
+    <span class="rag-source-title">${escapeHtml(data.source || '—')}</span>
+    <span class="rag-source-section">· ${escapeHtml(section || '—')}</span>
+    <span class="rag-source-chunk">· chunk ${escapeHtml(chunkId || '—')}</span>
+    <span class="rag-source-score">· ${formatScore(score)}</span>`;
+  if (origin) {
+    const badge = document.createElement('span');
+    badge.className = 'rag-badge rag-badge-' + origin;
+    badge.textContent = originLabel(origin);
+    row.appendChild(badge);
+  }
   box.appendChild(row);
 }
 
@@ -706,6 +748,7 @@ function attachSearchBlock(live, payload) {
   const chunks = data.chunks || [];
   const candidates = data.candidates || [];
   const topK = data.topK || 5;
+  live.ragChunks = chunks;
 
   const box = document.createElement('div');
   box.className = 'rag-sources rag-search';
@@ -720,7 +763,9 @@ function attachSearchBlock(live, payload) {
   trace.dataset.lexical = stats.lexicalFound == null ? '' : String(stats.lexicalFound);
   trace.dataset.fused = stats.fused == null ? '' : String(stats.fused);
   trace.dataset.context = stats.context == null ? '' : String(stats.context);
-  trace.textContent = ragTraceText(data);
+  trace.textContent = (!stats.context && data.mode !== 'vector')
+    ? `порог ${formatScore(data.threshold)}: 0 из ${stats.vectorFound == null ? 0 : stats.vectorFound} → отказ`
+    : ragTraceText(data);
   box.appendChild(trace);
 
   if (data.mode === 'full') {
@@ -744,7 +789,7 @@ function attachSearchBlock(live, payload) {
     empty.textContent = 'по порогу ничего не прошло';
     box.appendChild(empty);
   }
-  chunks.forEach(chunk => appendSourceRow(box, chunk || {}));
+  chunks.forEach((chunk, position) => appendSourceRow(box, chunk || {}, position + 1));
 
   const details = document.createElement('details');
   details.className = 'rag-candidates';
@@ -756,6 +801,157 @@ function attachSearchBlock(live, payload) {
 
   live.el.querySelector('.rag-search')?.remove();
   live.el.insertBefore(box, live.text);
+}
+
+/* ---------------- RAG: источники и цитаты из ответа модели ---------------- */
+
+function ragChunkIndex(live) {
+  const index = new Map();
+  (live.ragChunks || []).forEach((chunk, position) => {
+    if (!chunk) return;
+    const id = chunk.chunkId == null ? '' : String(chunk.chunkId);
+    if (!id) return;
+    index.set(id, {
+      index: position + 1,
+      origin: chunk.origin || '',
+      score: chunk.score
+    });
+  });
+  return index;
+}
+
+function refusalReasonLabel(reason) {
+  if (reason === 'threshold') return 'порог релевантности';
+  if (reason === 'no-answer') return 'нет прямого ответа во фрагментах';
+  return 'отказ';
+}
+
+function ensureSearchBox(live) {
+  let box = live.el.querySelector('.rag-search');
+  if (box) return box;
+  box = document.createElement('div');
+  box.className = 'rag-sources rag-search';
+  const head = document.createElement('div');
+  head.className = 'rag-sources-head';
+  head.textContent = 'Источники (0)';
+  box.appendChild(head);
+  live.el.insertBefore(box, live.text);
+  return box;
+}
+
+function clearSourceRows(box) {
+  box.querySelectorAll('.rag-source, .rag-empty, .rag-parse-error').forEach(row => row.remove());
+}
+
+function attachEvidenceSources(live, box, payload) {
+  const sources = payload.refusal ? [] : (payload.sources || []);
+  clearSourceRows(box);
+  const head = box.querySelector('.rag-sources-head');
+  if (head) head.textContent = `Источники (${sources.length})`;
+  if (!sources.length) {
+    const empty = document.createElement('div');
+    empty.className = 'rag-empty muted';
+    empty.textContent = payload.refusal
+      ? ((payload.refusalReason === 'threshold' || !(live.ragChunks || []).length)
+          ? 'по порогу ничего не прошло' : 'источники не указаны')
+      : 'источники не указаны';
+    box.appendChild(empty);
+    return;
+  }
+  const chunkIndex = ragChunkIndex(live);
+  sources.forEach(source => appendEvidenceSourceRow(box, source, chunkIndex));
+}
+
+function attachParseError(box, evidence) {
+  if (!evidence.parseError) return;
+  const note = document.createElement('div');
+  note.className = 'rag-parse-error muted';
+  note.textContent = 'ответ разобран не полностью: ' + evidence.parseError;
+  box.appendChild(note);
+}
+
+function attachRefusal(live, evidence) {
+  const reason = String(evidence.refusalReason || '');
+  const refusal = document.createElement('div');
+  refusal.className = 'rag-refusal';
+  refusal.dataset.refusal = 'true';
+  refusal.dataset.reason = reason;
+  // Полный текст отказа уже в .bubble из final: здесь только причина и пометка.
+  const note = reason === 'threshold' ? 'источники не использованы' : 'ответ не сформирован';
+  refusal.innerHTML = `<span class="rag-refusal-reason">${escapeHtml(refusalReasonLabel(reason))}</span>
+    <span class="rag-refusal-text">${escapeHtml(note)}</span>`;
+  live.el.insertBefore(refusal, live.time);
+}
+
+function attachCitations(live, evidence) {
+  const quotes = evidence.quotes || [];
+  const total = quotes.length;
+  const verified = Number(evidence.verifiedCount) || 0;
+  const unverified = evidence.unverifiedCount == null
+    ? Math.max(0, total - verified) : Number(evidence.unverifiedCount) || 0;
+
+  const box = document.createElement('div');
+  box.className = 'rag-citations';
+  box.dataset.total = String(total);
+  box.dataset.verified = String(verified);
+  box.dataset.unverified = String(unverified);
+
+  const head = document.createElement('div');
+  head.className = 'rag-citations-head';
+  head.textContent = `Цитаты (${total})`;
+  box.appendChild(head);
+
+  if (!quotes.length) {
+    const empty = document.createElement('div');
+    empty.className = 'rag-empty muted';
+    empty.textContent = 'цитаты не найдены';
+    box.appendChild(empty);
+  } else {
+    quotes.forEach((quote, position) => {
+      const data = quote || {};
+      const sourceIndex = data.sourceIndex == null ? 0 : Number(data.sourceIndex);
+      const number = sourceIndex > 0 ? sourceIndex : (data.index || position + 1);
+      const row = document.createElement('div');
+      row.className = 'rag-quote';
+      row.dataset.index = data.index == null ? String(position + 1) : String(data.index);
+      row.dataset.verified = data.verified ? 'true' : 'false';
+      row.dataset.sourceIndex = String(sourceIndex || '');
+      row.dataset.source = data.source || '';
+      row.dataset.chunkId = data.chunkId == null ? '' : String(data.chunkId);
+      row.dataset.reason = data.reason || '';
+      row.innerHTML = `<span class="rag-quote-text"><span class="rag-quote-index">[${number}]</span>
+        «${escapeHtml(data.text || '')}»</span>
+        <span class="rag-quote-badge ${data.verified ? 'ok' : 'bad'}">${data.verified
+          ? 'подтверждена' : 'не найдена в источнике'}</span>`;
+      if (!data.verified && data.reason) row.title = data.reason;
+      box.appendChild(row);
+    });
+
+    const summary = document.createElement('div');
+    summary.className = 'rag-citations-summary';
+    summary.textContent = `Подтверждено ${verified} из ${total}`;
+    box.appendChild(summary);
+  }
+  live.el.insertBefore(box, live.time);
+}
+
+/**
+ * Показывает evidence: обязательные источники модели, цитаты со статусами или
+ * детерминированный отказ. Повторное событие заменяет блоки, а не дублирует.
+ */
+function attachEvidence(live, payload) {
+  if (!live || !live.el || !live.text) return;
+  const evidence = payload || {};
+  live.ragEvidence = evidence;
+  const box = ensureSearchBox(live);
+  live.el.querySelectorAll('.rag-citations, .rag-refusal').forEach(node => node.remove());
+  attachEvidenceSources(live, box, evidence);
+  if (evidence.refusal) {
+    attachRefusal(live, evidence);
+    return;
+  }
+  attachParseError(box, evidence);
+  attachCitations(live, evidence);
 }
 
 /* ---------------- send ---------------- */
@@ -896,10 +1092,19 @@ function handleEvent(kind, payload, live, hooks) {
     warning.classList.remove('hidden');
     pushFeed({ kind: 'error', time: timeNow(), text: 'контекст близок к лимиту', meta: '' });
   } else if (kind === 'rag_context') {
+    live.ragChunks = payload.chunks || [];
     attachSearchBlock(live, payload);
     const count = (payload.chunks || []).length;
     pushFeed({ kind: 'muted', time: timeNow(), text: `RAG · источников ${count}`, meta: '' });
     live.text.textContent = '…';
+  } else if (kind === 'rag_evidence') {
+    attachEvidence(live, payload);
+    const count = (payload.quotes || []).length;
+    pushFeed({
+      kind: 'muted', time: timeNow(),
+      text: payload.refusal ? 'RAG · отказ' : `RAG · цитат ${count}`,
+      meta: payload.refusal ? (payload.refusalReason || '') : ''
+    });
   } else if (kind === 'rag_error') {
     const message = String(payload.message || 'RAG-поиск не удался');
     live.text.textContent = 'Ошибка RAG: '
@@ -909,10 +1114,12 @@ function handleEvent(kind, payload, live, hooks) {
     hooks.onError(message);
     pushFeed({ kind: 'error', time: timeNow(), text: message, meta: '' });
   } else if (kind === 'final') {
-    live.text.textContent = payload.content || '';
+    const evidence = live.ragEvidence;
+    const content = payload.content || (evidence && evidence.answer) || '';
+    live.text.textContent = content;
     live.time.textContent = messageTime();
     finishActivity(false);
-    hooks.onFinal(payload.content || '');
+    hooks.onFinal(content);
     pushFeed({ kind: 'final', time: timeNow(), text: 'ответ готов', meta: '' });
     refreshMetrics();
   } else if (kind === 'agent_error') {

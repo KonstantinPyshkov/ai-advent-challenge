@@ -91,11 +91,24 @@ public final class DefaultAgentRuntime implements AgentRuntime {
         return DEFAULT_SYSTEM_PROMPT + "\n" + SHORT_ANSWER_CLAUSE;
     }
 
+    /**
+     * Убирает из системного промпта клаузу краткости для RAG-ответов с
+     * обязательными источниками и цитатами.
+     */
+    static String withoutShortAnswerClause(String prompt) {
+        if (prompt == null || prompt.isBlank()) {
+            return DEFAULT_SYSTEM_PROMPT;
+        }
+        String cleaned = prompt.replace(SHORT_ANSWER_CLAUSE.strip(), "").strip();
+        return cleaned.isBlank() ? DEFAULT_SYSTEM_PROMPT : cleaned;
+    }
+
     private final ModelPort model;
     private final ToolCatalog tools;
     private final ToolInvoker invoker = new ToolInvoker();
     private final Clock clock;
     private final String systemPrompt;
+    private final String detailedSystemPrompt;
     private final AgentSettings settings;
     private final MemoryService memory;
     private final ProfileService profile;
@@ -189,6 +202,7 @@ public final class DefaultAgentRuntime implements AgentRuntime {
         this.tools = tools;
         this.clock = clock;
         this.systemPrompt = systemPrompt == null ? "" : systemPrompt.strip();
+        this.detailedSystemPrompt = withoutShortAnswerClause(this.systemPrompt);
         this.settings = settings == null ? AgentSettings.defaults() : settings;
         this.memory = memory;
         this.profile = profile;
@@ -206,6 +220,14 @@ public final class DefaultAgentRuntime implements AgentRuntime {
     @Override
     public AgentTurnResult run(AgentSession session, String userMessage,
                                String extraSystemBlock, Consumer<AgentEvent> events) {
+        return run(session, userMessage, extraSystemBlock, events, false);
+    }
+
+    @Override
+    public AgentTurnResult run(AgentSession session, String userMessage,
+                               String extraSystemBlock, Consumer<AgentEvent> events,
+                               boolean preserveFormat) {
+        String prompt = preserveFormat ? detailedSystemPrompt : systemPrompt;
         events.accept(new AgentEvent.TurnStarted(session.id()));
         List<AgentMessage> messages = new ArrayList<>(session.messages());
         messages.add(new AgentMessage(
@@ -221,9 +243,9 @@ public final class DefaultAgentRuntime implements AgentRuntime {
         try {
             for (int step = 0; step < session.limits().maxSteps(); step++) {
                 List<AgentMessage> context = new ArrayList<>();
-                if (!systemPrompt.isBlank()) {
+                if (!prompt.isBlank()) {
                     context.add(new AgentMessage(
-                            "system", Role.SYSTEM, systemPrompt, List.of(), null, null,
+                            "system", Role.SYSTEM, prompt, List.of(), null, null,
                             null, Instant.now(clock)));
                 }
                 if (extraSystemBlock != null && !extraSystemBlock.isBlank()) {
@@ -356,7 +378,7 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                                     guard.titles(), guard.count()));
                         }
                     }
-                    if (!blocked) {
+                    if (!blocked && !preserveFormat) {
                         finalContent = brief(finalContent);
                     }
                     if (turn != null) {

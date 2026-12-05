@@ -11,6 +11,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import ru.pyshkov.huginn.agent.AgentService;
 import ru.pyshkov.huginn.agent.rag.RagPromptBuilder;
 import ru.pyshkov.huginn.agent.rag.RagSearchPipeline;
+import ru.pyshkov.huginn.agent.rag.RagTurnResult;
 import ru.pyshkov.huginn.agent.rag.ScoredChunk;
 import ru.pyshkov.huginn.agent.rag.SearchMode;
 import ru.pyshkov.huginn.core.AgentEvent;
@@ -23,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 @RestController
 @RequestMapping("/api")
@@ -51,19 +53,39 @@ public class ChatController {
         executor.submit(() -> {
             try {
                 if (withRag) {
-                    String block = ragBlock(emitter, content, request.ragMode(),
+                    RagRun run = ragBlock(emitter, content, request.ragMode(),
                             request.ragStrategy());
-                    if (block == null) {
+                    if (run == null) {
                         // rag_error уже отправлен: без RAG не отвечаем.
                         emitter.complete();
                         return;
                     }
-                    service.send(id, content, block, event -> {
-                        if (event instanceof AgentEvent.AgentError) {
-                            errorSent.set(true);
-                        }
-                        send(emitter, event);
-                    });
+                    if (run.context().isEmpty()) {
+                        // Поиск не нашёл релевантных фрагментов: детерминированный
+                        // отказ без вызова модели.
+                        RagTurnResult fixed = service.sendFixed(id, content,
+                                RagPromptBuilder.THRESHOLD_REFUSAL, "threshold", event -> {
+                                });
+                        emit(emitter, "turn_started", Map.of("sessionId", id));
+                        emit(emitter, "rag_evidence", fixed.answer());
+                        emitFinal(emitter, fixed.turn().content());
+                    } else {
+                        // Сырой TurnFinished не должен уйти в SSE: в history и в
+                        // final попадает только очищенный ответ после разбора.
+                        Consumer<AgentEvent> wrapped = event -> {
+                            if (event instanceof AgentEvent.AgentError) {
+                                errorSent.set(true);
+                            }
+                            if (event instanceof AgentEvent.TurnFinished) {
+                                return;
+                            }
+                            send(emitter, event);
+                        };
+                        RagTurnResult result = service.sendRag(id, content, run.prompt(),
+                                run.context(), wrapped);
+                        emit(emitter, "rag_evidence", result.answer());
+                        emitFinal(emitter, result.turn().content());
+                    }
                 } else {
                     service.send(id, content, event -> {
                         if (event instanceof AgentEvent.AgentError) {
@@ -89,12 +111,13 @@ public class ChatController {
     private static final String STRATEGY_FIXED = "fixed";
 
     /**
-     * Выполняет двухэтапный поиск и отправляет {@code rag_context}.
+     * Выполняет двухэтапный поиск, отправляет {@code rag_context} и строит
+     * промпт с обязательными источниками и цитатами.
      *
-     * @return системный блок для агента или {@code null}, если отправлен
-     *         {@code rag_error} и отвечать без RAG нельзя
+     * @return промпт, полные найденные чанки и payload трассы или {@code null},
+     *         если отправлен {@code rag_error} и отвечать без RAG нельзя
      */
-    private String ragBlock(SseEmitter emitter, String content, String ragMode,
+    private RagRun ragBlock(SseEmitter emitter, String content, String ragMode,
                             String ragStrategy) {
         RagConfig config = rag.config();
         RagSearchPipeline pipeline = rag.pipeline();
@@ -133,11 +156,26 @@ public class ChatController {
             return null;
         }
 
-        emit(emitter, "rag_context", payload(prepared, result, mode, strategy, collection));
-        RagPromptBuilder builder = new RagPromptBuilder();
-        return result.context().isEmpty()
-                ? builder.withoutContext()
-                : builder.withContext(result.context());
+        Map<String, Object> ragPayload = payload(prepared, result, mode, strategy, collection);
+        emit(emitter, "rag_context", ragPayload);
+        String prompt = new RagPromptBuilder().withCitations(result.context());
+        return new RagRun(prompt, result.context(), ragPayload);
+    }
+
+    /**
+     * Промпт RAG-хода, полные чанки для сверки цитат и payload трассы.
+     *
+     * @param prompt  системный промпт с фрагментами
+     * @param context найденные чанки; пустой список — отказ по порогу
+     * @param payload данные уже отправленного {@code rag_context}
+     */
+    private record RagRun(String prompt, List<ScoredChunk> context,
+                          Map<String, Object> payload) {
+    }
+
+    /** Отправляет очищенный ответ как {@code final}. */
+    private void emitFinal(SseEmitter emitter, String content) {
+        send(emitter, new AgentEvent.TurnFinished(content == null ? "" : content));
     }
 
     /** Payload {@code rag_context}: трассировка, источники и кандидаты без текстов. */
