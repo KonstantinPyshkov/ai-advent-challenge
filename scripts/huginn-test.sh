@@ -54,4 +54,9 @@ java -cp "$CP" ru.pyshkov.huginn.mcp.travel.TravelServerSelfTest
 java -cp "$CP" ru.pyshkov.huginn.mcp.travel.TravelMcpSelfTest
 java -cp "$CP" ru.pyshkov.huginn.mcp.pipeline.PipelineServerSelfTest
 java -cp "$CP" ru.pyshkov.huginn.mcp.pipeline.PipelineMcpSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.index.ChunkingSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.index.IndexRunnerSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.index.IndexMetricsSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.index.EmbeddingPortSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.index.SqliteIndexStoreSelfTest
 echo "HUGINN_TESTS_OK"
