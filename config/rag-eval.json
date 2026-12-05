@@ -1,0 +1,205 @@
+{
+  "version": 1,
+  "topK": 5,
+  "questions": [
+    {
+      "id": "b1-stolbovo",
+      "question": "Какие крепости и земли пришлось отдать Швеции после войны 1614–1617 годов?",
+      "source": "data/documents/History_of_Russia_7th_grade.md",
+      "chunkId": "structural-History_of_Russia_7th_grade-00387",
+      "anchor": "пришлось уступить Швеции Ивангород",
+      "expected": "Россия уступила Швеции Ивангород, Ям, Копорье и Орешек, потеряла выход к Балтийскому морю, но вернула Новгород.",
+      "facts": [
+        [
+          "Ивангород",
+          "Иван-город"
+        ],
+        [
+          "Ям"
+        ],
+        [
+          "Копорье"
+        ],
+        [
+          "Орешек",
+          "Нотебург"
+        ]
+      ]
+    },
+    {
+      "id": "b2-salt",
+      "question": "Кто стал главной целью недовольства москвичей летом 1648 года?",
+      "source": "data/documents/History_of_Russia_7th_grade.md",
+      "chunkId": "structural-History_of_Russia_7th_grade-00514",
+      "anchor": "Объектом недовольства оказались Морозов",
+      "expected": "Гнев москвичей был направлен против Морозова и его окружения, прежде всего против Леонтия Плещеева.",
+      "facts": [
+        [
+          "Морозов"
+        ],
+        [
+          "Плещеев"
+        ]
+      ]
+    },
+    {
+      "id": "b3-andrusovo",
+      "question": "Какие земли закрепились за Россией по договору с Речью Посполитой 1667 года?",
+      "source": "data/documents/History_of_Russia_7th_grade.md",
+      "chunkId": "structural-History_of_Russia_7th_grade-00632",
+      "anchor": "Польша признавала права России на Левобережье Днепра",
+      "expected": "Права на Левобережье Днепра, Смоленские и Чернигово-Северские земли; Киев остался за Россией.",
+      "facts": [
+        [
+          "Левобережье",
+          "Левобережную",
+          "Левобережной",
+          "Левобережная"
+        ],
+        [
+          "Смоленск",
+          "Смоленщина"
+        ],
+        [
+          "Киев"
+        ]
+      ]
+    },
+    {
+      "id": "b4-baroque",
+      "question": "Какой стиль появился в московском зодчестве в конце XVII века, какие у него черты и какой храм считают образцом?",
+      "source": "data/documents/History_of_Russia_7th_grade.md",
+      "chunkId": "structural-History_of_Russia_7th_grade-00694",
+      "anchor": "московского (нарышкинского) барокко",
+      "expected": "Контрастность, симметрия, декоративность, красный кирпич и белый камень; лучший образец — церковь Покрова в Филях.",
+      "facts": [
+        [
+          "нарышкинск",
+          "московское барокко"
+        ],
+        [
+          "контрастность"
+        ],
+        [
+          "симметрия"
+        ],
+        [
+          "Покрова в Филях"
+        ]
+      ]
+    },
+    {
+      "id": "b5-kazan",
+      "question": "Что изменилось для России после присоединения Казанского ханства?",
+      "source": "data/documents/History_of_Russia_7th_grade.md",
+      "chunkId": "structural-History_of_Russia_7th_grade-00127",
+      "anchor": "Покорение Казани имело огромное значение",
+      "expected": "России больше не грозили набеги с востока, Крымское ханство утратило союзника, население платило ясак, открылся путь в Сибирь.",
+      "facts": [
+        [
+          "набег"
+        ],
+        [
+          "Крымское ханство"
+        ],
+        [
+          "ясак"
+        ]
+      ]
+    },
+    {
+      "id": "r1-stdio",
+      "question": "Зачем в конфиге MCP-сервера нужен запуск через стандартные потоки ввода-вывода, а не через Docker?",
+      "source": "data/documents/config-README.md",
+      "chunkId": "structural-config-README-00011",
+      "anchor": "локальной отладки и тестов",
+      "expected": "Для локальной отладки и тестов; в этом режиме задаются command и args.",
+      "facts": [
+        [
+          "stdio"
+        ],
+        [
+          "локальной отладки"
+        ],
+        [
+          "тестов"
+        ]
+      ]
+    },
+    {
+      "id": "r2-memory",
+      "question": "Какие типы правил памяти поддерживает Huginn и какой из них удаляется после завершения задачи?",
+      "source": "data/documents/config-README.md",
+      "chunkId": "structural-config-README-00008",
+      "anchor": "живёт в рабочей памяти и удаляется после завершения задачи",
+      "expected": "SINGLE, LIST, EPHEMERAL; EPHEMERAL живёт в рабочей памяти и удаляется после завершения задачи.",
+      "facts": [
+        [
+          "SINGLE"
+        ],
+        [
+          "LIST"
+        ],
+        [
+          "EPHEMERAL"
+        ]
+      ]
+    },
+    {
+      "id": "r3-monitor",
+      "question": "Назови инструменты сервера мониторинга котировок и что возвращает сводка за период.",
+      "source": "data/documents/config-README.md",
+      "chunkId": "structural-config-README-00015",
+      "anchor": "число, минимум, максимум, среднее, первый и последний замер за период",
+      "expected": "collect_quote, save_quote, read_period; read_period показывает число, минимум, максимум, среднее, первый и последний замер за период.",
+      "facts": [
+        [
+          "collect_quote"
+        ],
+        [
+          "save_quote"
+        ],
+        [
+          "read_period"
+        ],
+        [
+          "за период"
+        ]
+      ]
+    },
+    {
+      "id": "c1-toolcall",
+      "question": "Какие поля содержит событие запроса вызова инструмента в AgentEvent?",
+      "source": "data/documents/AgentEvent.java",
+      "chunkId": "structural-AgentEvent-00005",
+      "anchor": "record ToolCallRequested(ToolCall call)",
+      "expected": "Одно поле call типа ToolCall: record ToolCallRequested(ToolCall call).",
+      "facts": [
+        [
+          "ToolCallRequested"
+        ],
+        [
+          "ToolCall call",
+          "call типа ToolCall"
+        ]
+      ]
+    },
+    {
+      "id": "c2-collect",
+      "question": "Как адаптер Ollama разбирает вызовы инструментов из потокового ответа?",
+      "source": "data/documents/OllamaModelPort.java",
+      "chunkId": "structural-OllamaModelPort-00011",
+      "anchor": "private static void collectToolCalls(JsonNode calls, Map<String, ToolCall> target)",
+      "expected": "Проходит по массиву calls, читает function/name/arguments и складывает ToolCall в target.",
+      "facts": [
+        [
+          "ToolCall"
+        ],
+        [
+          "function",
+          "функци"
+        ]
+      ]
+    }
+  ]
+}

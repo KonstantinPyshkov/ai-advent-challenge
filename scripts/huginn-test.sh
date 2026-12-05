@@ -15,6 +15,7 @@ MCP_CP="$MCP_CP:$ROOT/.m2repo/org/reactivestreams/reactive-streams/1.0.4/reactiv
 MCP_CP="$MCP_CP:$ROOT/.m2repo/org/slf4j/slf4j-api/2.0.16/slf4j-api-2.0.16.jar"
 CP="huginn-core/target/classes:huginn-agent/target/classes:huginn-agent/target/test-classes:huginn-mcp/target/classes:huginn-mcp/target/test-classes:mcp/weather/target/classes:mcp/weather/target/test-classes:mcp/monitor/target/classes:mcp/monitor/target/test-classes:mcp/travel/target/classes:mcp/travel/target/test-classes:mcp/pipeline/target/classes:mcp/pipeline/target/test-classes:$JACKSON_CP:$SQLITE_CP:$MCP_CP"
 java -cp "$CP" ru.pyshkov.huginn.agent.AgentRuntimeSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.DefaultAgentRuntimeRagSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.SqliteStoreSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.TokenStatsSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.ContextOverflowSelfTest
@@ -59,4 +60,11 @@ java -cp "$CP" ru.pyshkov.huginn.agent.index.IndexRunnerSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.index.IndexMetricsSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.index.EmbeddingPortSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.index.SqliteIndexStoreSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.rag.QdrantVectorIndexSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.rag.QdrantIndexLoaderSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.rag.RagServiceSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.rag.RagPromptBuilderSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.rag.RagEvalLoaderSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.rag.RagEvalValidatorSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.rag.RagEvaluatorSelfTest
 echo "HUGINN_TESTS_OK"

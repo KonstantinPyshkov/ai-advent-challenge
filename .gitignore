@@ -62,3 +62,5 @@ reports/**/defects.md
 # Per-chat invariants are runtime state, not project policy
 config/sessions/*.json
 !config/sessions/_default.json
+config/day22/sessions/*.json
+!config/day22/sessions/_default.json

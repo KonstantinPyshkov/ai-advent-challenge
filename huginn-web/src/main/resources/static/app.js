@@ -16,6 +16,7 @@ const state = {
   schedules: null,
   pipeline: null,
   pipelineConfig: null,
+  rag: null,
   scheduleOpenId: null,
   scheduleRefresh: null,
   stats: { turns: 0, steps: 0, prompt: 0, completion: 0, tps: null, lastTotal: 0,
@@ -374,6 +375,7 @@ function renderMcp() {
   const data = state.mcp;
   const servers = data.servers || [];
   const connected = servers.filter(server => server.state === 'connected').length;
+  $('mcp-panel').classList.toggle('hidden', servers.length === 0);
   $('mcp-info').textContent = servers.length
     ? `подключено ${connected} из ${servers.length} · методов ${data.toolCount}`
     : 'серверы не настроены';
@@ -423,17 +425,30 @@ function pipelineStepClass(value) {
   return '';
 }
 
+function pipelineConfigured() {
+  const config = state.pipelineConfig;
+  if (!config) return false;
+  const processes = config.processes || [];
+  if (!processes.length) return false;
+  const processId = config.default || processes[0]?.id;
+  return processes.some(item => item.id === processId);
+}
+
 function renderPipeline(data) {
   state.pipeline = data || null;
   const box = $('pipeline');
   if (!box) return;
   if (!data || !data.state || data.state === 'NOT_STARTED') {
+    // Скрываем только не настроенную цепочку: настроенная, но ещё не
+    // запущенная панель остаётся видимой в других днях.
+    box.classList.toggle('hidden', !pipelineConfigured());
     $('pipeline-title').textContent = '—';
     $('pipeline-state').textContent = '';
     $('pipeline-steps').innerHTML = '<div class="muted">цепочка не запускалась</div>';
     $('pipeline-comment').textContent = '';
     return;
   }
+  box.classList.remove('hidden');
   $('pipeline-title').textContent = data.title || data.processId || '';
   $('pipeline-state').textContent = pipelineStateLabel(data.state);
   $('pipeline-steps').innerHTML = (data.steps || []).map(step => `
@@ -543,6 +558,95 @@ async function openRequest() {
   }
 }
 
+/* ---------------- RAG ---------------- */
+
+function cleanSection(value) {
+  return String(value == null ? '' : value).replace(/^#+\s*/, '').trim();
+}
+
+function formatScore(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number.toFixed(2) : '—';
+}
+
+async function loadRagStatus() {
+  try {
+    state.rag = await api('/api/rag/status');
+  } catch (e) {
+    state.rag = { enabled: false, available: false,
+                  reason: 'статус недоступен: ' + e.message };
+  }
+  renderRagStatus();
+}
+
+function renderRagStatus() {
+  const rag = state.rag || {};
+  const toggle = $('rag-toggle');
+  const status = $('rag-status');
+  if (!status || !toggle) return;
+  let text;
+  if (!rag.enabled) {
+    const reason = rag.reason || '';
+    text = reason.startsWith('RAG выключен')
+      ? reason : 'RAG выключен' + (reason ? ': ' + reason : '');
+  } else if (!rag.available) {
+    text = 'RAG недоступен: ' + (rag.reason || 'неизвестная причина');
+  } else {
+    const parts = [];
+    if (rag.qdrantUp) parts.push('Qdrant ✓');
+    if (rag.indexChunks != null) parts.push('индекс ' + fmtNumber(rag.indexChunks) + ' чанков');
+    if (rag.topK) parts.push('topK ' + rag.topK);
+    if (rag.points != null) parts.push('точек ' + fmtNumber(rag.points));
+    text = parts.join(' · ') || 'RAG готов';
+  }
+  status.textContent = text;
+  status.classList.toggle('bad', !!rag.enabled && !rag.available);
+  const usable = !!rag.enabled && !!rag.available;
+  if (!state.streaming) {
+    toggle.disabled = !usable;
+    if (!usable) toggle.checked = false;
+    toggle.title = usable
+      ? 'Ответ только по найденным фрагментам'
+      : (rag.reason || 'RAG недоступен');
+  }
+}
+
+function attachModeBadge(live, mode) {
+  if (!live || !live.el || live.modeBadge) return;
+  const badge = document.createElement('div');
+  badge.className = 'rag-mode ' + (mode === 'rag' ? 'rag-on' : 'rag-off');
+  badge.textContent = mode === 'rag' ? 'RAG' : 'без RAG';
+  live.el.prepend(badge);
+  live.modeBadge = badge;
+}
+
+function attachRagContext(live, payload) {
+  attachModeBadge(live, 'rag');
+  const chunks = payload.chunks || [];
+  const box = document.createElement('div');
+  box.className = 'rag-sources';
+  const head = document.createElement('div');
+  head.className = 'rag-sources-head';
+  head.textContent = `Источники (${chunks.length})`;
+  box.appendChild(head);
+  if (!chunks.length) {
+    const empty = document.createElement('div');
+    empty.className = 'rag-source muted';
+    empty.textContent = 'ничего не найдено';
+    box.appendChild(empty);
+  }
+  chunks.forEach(chunk => {
+    const row = document.createElement('div');
+    row.className = 'rag-source';
+    row.dataset.chunkId = chunk.chunkId == null ? '' : chunk.chunkId;
+    row.innerHTML = `<span class="rag-source-title">${escapeHtml(chunk.title || '—')}</span>
+      <span class="rag-source-section">· ${escapeHtml(cleanSection(chunk.section) || '—')}</span>
+      <span class="rag-source-score">· ${formatScore(chunk.score)}</span>`;
+    box.appendChild(row);
+  });
+  live.el.appendChild(box);
+}
+
 /* ---------------- send ---------------- */
 
 function handleSse(block, onEvent) {
@@ -567,14 +671,17 @@ async function sendMessage() {
   if (!state.current) await createSession();
   if (!state.current) return;
 
+  const useRag = !!$('rag-toggle')?.checked;
   state.streaming = true;
   input.value = '';
   input.disabled = true;
   $('send-button').disabled = true;
+  if ($('rag-toggle')) $('rag-toggle').disabled = true;
   $('messages').querySelector('.welcome')?.remove();
   $('messages').appendChild(userBubble(content));
   const live = createLiveAssistant();
   live.text.textContent = '…';
+  if (!useRag) attachModeBadge(live, 'no-rag');
   startActivity();
   $('messages').scrollTop = $('messages').scrollHeight;
 
@@ -585,7 +692,7 @@ async function sendMessage() {
     const response = await fetch(`/api/sessions/${state.current.id}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content })
+      body: JSON.stringify({ content, rag: useRag })
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const reader = response.body.getReader();
@@ -617,6 +724,7 @@ async function sendMessage() {
     state.streaming = false;
     input.disabled = false;
     $('send-button').disabled = false;
+    renderRagStatus();
     input.focus();
     await loadSessions();
   }
@@ -675,6 +783,20 @@ function handleEvent(kind, payload, live, hooks) {
     warning.textContent = `Контекст ~${payload.estimatedTokens} при лимите ${payload.limit}`;
     warning.classList.remove('hidden');
     pushFeed({ kind: 'error', time: timeNow(), text: 'контекст близок к лимиту', meta: '' });
+  } else if (kind === 'rag_context') {
+    attachRagContext(live, payload);
+    const count = (payload.chunks || []).length;
+    pushFeed({ kind: 'muted', time: timeNow(), text: `RAG · источников ${count}`, meta: '' });
+    live.text.textContent = '…';
+  } else if (kind === 'rag_error') {
+    attachModeBadge(live, 'rag');
+    const message = String(payload.message || 'RAG-поиск не удался');
+    live.text.textContent = 'Ошибка RAG: '
+      + (message.length > 400 ? message.slice(0, 400) + '…' : message);
+    live.el.classList.add('message-error');
+    finishActivity(true);
+    hooks.onError(message);
+    pushFeed({ kind: 'error', time: timeNow(), text: message, meta: '' });
   } else if (kind === 'final') {
     live.text.textContent = payload.content || '';
     live.time.textContent = messageTime();
@@ -735,6 +857,7 @@ function renderSchedules() {
   if (!data) return;
   $('schedule-state').textContent = data.enabled ? 'работает' : 'выключен';
   const tasks = data.tasks || [];
+  $('schedule').classList.toggle('hidden', !data.enabled || tasks.length === 0);
   $('schedule-empty').classList.toggle('hidden', tasks.length > 0);
   const list = $('schedule-list');
   list.innerHTML = '';
@@ -920,6 +1043,11 @@ function bind() {
   $('schedule-runs-modal').addEventListener('click', (event) => {
     if (event.target === $('schedule-runs-modal')) closeScheduleRuns();
   });
+  $('rag-toggle').addEventListener('change', () => {
+    if ($('rag-toggle').checked && !(state.rag && state.rag.available)) {
+      $('rag-toggle').checked = false;
+    }
+  });
 }
 
 async function boot() {
@@ -942,6 +1070,7 @@ async function boot() {
   } else {
     await createSession();
   }
+  void loadRagStatus();
   setInterval(loadHealth, 20000);
   setInterval(loadSchedules, 1000);
 }

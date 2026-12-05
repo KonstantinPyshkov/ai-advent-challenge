@@ -36,6 +36,17 @@ public final class AgentService {
     }
 
     public AgentTurnResult send(String sessionId, String content, Consumer<AgentEvent> events) {
+        return send(sessionId, content, null, events);
+    }
+
+    /**
+     * Выполняет ход с дополнительным системным блоком (RAG-контекстом).
+     *
+     * <p>Блок передаётся только в собираемый контекст шага и не сохраняется
+     * в сообщения сессии.</p>
+     */
+    public AgentTurnResult send(String sessionId, String content, String ragBlock,
+                                Consumer<AgentEvent> events) {
         AgentSession session = store.find(sessionId)
                 .orElseThrow(() -> new IllegalArgumentException("Сессия не найдена: " + sessionId));
         if (session.mode() != model.descriptor().mode()
@@ -58,7 +69,7 @@ public final class AgentService {
             memory.applyExtracted(session.id(), extracted.extracted(),
                     extracted.recordedAt(), events);
         }
-        AgentTurnResult result = runtime.run(session, content, events);
+        AgentTurnResult result = runtime.run(session, content, ragBlock, events);
         AgentSession updated = summaries.update(result.session(), events);
         store.save(updated);
         return new AgentTurnResult(updated, result.content(), result.usage());

@@ -9,6 +9,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import ru.pyshkov.huginn.agent.AgentService;
+import ru.pyshkov.huginn.agent.rag.RagPromptBuilder;
+import ru.pyshkov.huginn.agent.rag.RagService;
+import ru.pyshkov.huginn.agent.rag.ScoredChunk;
 import ru.pyshkov.huginn.core.AgentEvent;
 
 import java.io.IOException;
@@ -24,11 +27,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class ChatController {
 
     private final AgentService service;
+    private final RagRuntime rag;
     private final ExecutorService executor;
     private final ObjectMapper json;
 
-    public ChatController(AgentService service, ExecutorService executor, ObjectMapper json) {
+    public ChatController(AgentService service, RagRuntime rag, ExecutorService executor,
+                          ObjectMapper json) {
         this.service = service;
+        this.rag = rag;
         this.executor = executor;
         this.json = json;
     }
@@ -38,14 +44,31 @@ public class ChatController {
     public SseEmitter send(@PathVariable("id") String id, @RequestBody MessageRequest request) {
         SseEmitter emitter = new SseEmitter(300_000L);
         AtomicBoolean errorSent = new AtomicBoolean(false);
+        String content = request == null ? null : request.content();
+        boolean withRag = request != null && Boolean.TRUE.equals(request.rag());
         executor.submit(() -> {
             try {
-                service.send(id, request.content(), event -> {
-                    if (event instanceof AgentEvent.AgentError) {
-                        errorSent.set(true);
+                if (withRag) {
+                    String block = ragBlock(emitter, content);
+                    if (block == null) {
+                        // rag_error уже отправлен: без RAG не отвечаем.
+                        emitter.complete();
+                        return;
                     }
-                    send(emitter, event);
-                });
+                    service.send(id, content, block, event -> {
+                        if (event instanceof AgentEvent.AgentError) {
+                            errorSent.set(true);
+                        }
+                        send(emitter, event);
+                    });
+                } else {
+                    service.send(id, content, event -> {
+                        if (event instanceof AgentEvent.AgentError) {
+                            errorSent.set(true);
+                        }
+                        send(emitter, event);
+                    });
+                }
                 emitter.complete();
             } catch (RuntimeException e) {
                 if (!errorSent.get()) {
@@ -55,6 +78,59 @@ public class ChatController {
             }
         });
         return emitter;
+    }
+
+    /**
+     * Ищет фрагменты и отправляет {@code rag_context}.
+     *
+     * @return системный блок для агента или {@code null}, если отправлен
+     *         {@code rag_error} и отвечать без RAG нельзя
+     */
+    private String ragBlock(SseEmitter emitter, String content) {
+        RagService retriever = rag.service();
+        if (retriever == null) {
+            RagConfig config = rag.config();
+            String reason = config == null ? null : config.disabledReason();
+            emit(emitter, "rag_error", Map.of("message", "RAG недоступен: "
+                    + (reason == null || reason.isBlank() ? "конфигурация не загружена" : reason)));
+            return null;
+        }
+        List<ScoredChunk> chunks;
+        try {
+            chunks = retriever.retrieve(content);
+        } catch (RuntimeException e) {
+            emit(emitter, "rag_error", Map.of("message",
+                    "RAG-поиск не удался: " + message(e)));
+            return null;
+        }
+        List<Map<String, Object>> items = new ArrayList<>(chunks.size());
+        for (ScoredChunk chunk : chunks) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("chunkId", chunk.chunkId());
+            item.put("title", chunk.title());
+            item.put("section", chunk.section());
+            item.put("source", chunk.source());
+            item.put("score", chunk.score());
+            items.add(item);
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("mode", "rag");
+        payload.put("chunks", items);
+        emit(emitter, "rag_context", payload);
+        return new RagPromptBuilder().withContext(chunks);
+    }
+
+    private void emit(SseEmitter emitter, String name, Object payload) {
+        try {
+            emitter.send(SseEmitter.event().name(name).data(json.writeValueAsString(payload)));
+        } catch (IOException e) {
+            throw new RuntimeException("SSE client disconnected", e);
+        }
+    }
+
+    private static String message(RuntimeException e) {
+        String text = e.getMessage();
+        return text == null || text.isBlank() ? e.getClass().getSimpleName() : text;
     }
 
     private void send(SseEmitter emitter, AgentEvent event) {
@@ -179,6 +255,12 @@ public class ChatController {
         }
     }
 
-    public record MessageRequest(String content) {
+    /**
+     * Запрос сообщения.
+     *
+     * @param content текст сообщения
+     * @param rag     использовать ли RAG; {@code null} и {@code false} — без RAG
+     */
+    public record MessageRequest(String content, Boolean rag) {
     }
 }

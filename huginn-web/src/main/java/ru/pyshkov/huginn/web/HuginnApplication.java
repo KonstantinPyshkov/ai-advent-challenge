@@ -1,16 +1,23 @@
 package ru.pyshkov.huginn.web;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import ru.pyshkov.huginn.agent.AgentService;
 import ru.pyshkov.huginn.agent.InMemoryConversationStore;
+import ru.pyshkov.huginn.agent.index.OllamaEmbeddingPort;
+import ru.pyshkov.huginn.agent.index.SqliteDocumentIndexStore;
 import ru.pyshkov.huginn.agent.jobs.JobRegistry;
 import ru.pyshkov.huginn.agent.jobs.QuoteMonitorJob;
 import ru.pyshkov.huginn.agent.jobs.ScheduleConfig;
 import ru.pyshkov.huginn.agent.jobs.ScheduleService;
 import ru.pyshkov.huginn.agent.jobs.ScheduleStore;
+import ru.pyshkov.huginn.agent.rag.QdrantVectorIndex;
+import ru.pyshkov.huginn.agent.rag.RagEvaluation;
+import ru.pyshkov.huginn.agent.rag.RagService;
 import ru.pyshkov.huginn.agent.store.SqliteConversationStore;
 import ru.pyshkov.huginn.agent.store.SqliteInvariantStore;
 import ru.pyshkov.huginn.agent.store.SqliteMemoryStore;
@@ -308,6 +315,59 @@ public class HuginnApplication {
                               SummaryService summaries, FactsService facts,
                               MemoryService memory, ProfileService profile) {
         return new AgentService(store, runtime, model, summaries, facts, memory, profile);
+    }
+
+    /** Конфиг RAG; битый или отсутствующий файл даёт выключенный RAG с причиной. */
+    @Bean
+    RagConfig ragConfig(@Value("${huginn.rag-config:config/rag.json}") String path) {
+        try {
+            return new RagConfigLoader().load(Path.of(path));
+        } catch (RuntimeException e) {
+            return RagConfig.disabled("Некорректный путь к конфигурации RAG: " + path);
+        }
+    }
+
+    /** Клиент эмбеддингов RAG: модель и адрес из конфига, батч 1. */
+    @Bean
+    OllamaEmbeddingPort ragEmbeddingPort(RagConfig config) {
+        return new OllamaEmbeddingPort(config.ollamaUrl(), config.embeddingModel(), 1,
+                Duration.ofSeconds(120));
+    }
+
+    /** Клиент Qdrant для RAG; сетевых вызовов при создании нет. */
+    @Bean
+    QdrantVectorIndex ragVectorIndex(RagConfig config) {
+        return new QdrantVectorIndex(config.qdrantUrl(), Duration.ofSeconds(10));
+    }
+
+    /** SQLite-индекс создаётся только при существующем файле. */
+    @Bean
+    @Conditional(RagIndexPresentCondition.class)
+    SqliteDocumentIndexStore ragIndexStore(RagConfig config) {
+        return new SqliteDocumentIndexStore(config.indexDb());
+    }
+
+    @Bean
+    RagService ragService(RagConfig config, OllamaEmbeddingPort embeddings,
+                          QdrantVectorIndex index) {
+        return new RagService(embeddings, index, config.collection(), config.topK());
+    }
+
+    /** Прогон проверки нужен только при наличии индекса. */
+    @Bean
+    @Conditional(RagIndexPresentCondition.class)
+    RagEvaluation ragEvaluation(RagConfig config, ModelPort model, RagService service,
+                                SqliteDocumentIndexStore store) {
+        return new RagEvaluation(model, service, store, config.strategy(), config.collection(),
+                config.fixedCollection(), config.topK(), Path.of(config.evalResults()));
+    }
+
+    @Bean
+    RagRuntime ragRuntime(RagConfig config, RagService service, QdrantVectorIndex index,
+                          ObjectProvider<SqliteDocumentIndexStore> stores,
+                          ObjectProvider<RagEvaluation> evaluations) {
+        return new RagRuntime(config, service, evaluations.getIfAvailable(),
+                stores.getIfAvailable(), index);
     }
 
     @Bean(destroyMethod = "shutdown")

@@ -3,6 +3,10 @@ package ru.pyshkov.huginn.agent.index;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import ru.pyshkov.huginn.agent.rag.QdrantIndexLoader;
+import ru.pyshkov.huginn.agent.rag.QdrantVectorIndex;
+import ru.pyshkov.huginn.agent.rag.VectorIndexException;
+import ru.pyshkov.huginn.agent.rag.VectorIndexPort;
 
 import java.io.IOException;
 import java.io.PrintStream;
@@ -10,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Locale;
 
 /**
  * Локальный запуск индексации документов без чата, веб-UI и инструментов агента.
@@ -24,7 +29,14 @@ import java.time.Duration;
  * --ollama-url   адрес Ollama (по умолчанию http://127.0.0.1:11434)
  * --fixed-size   окно fixed-стратегии (по умолчанию 1000)
  * --target-size  целевой размер structural-стратегии (по умолчанию 1000)
+ * --qdrant-url   адрес Qdrant; после индексации загрузить обе стратегии
+ * --qdrant-only  загрузить существующую БД без Ollama (требует явный --db)
  * </pre>
+ *
+ * <p>Без {@code --qdrant-url} и {@code --qdrant-only} поведение прежнее: только
+ * SQLite. В режиме {@code --qdrant-only} читаются только SQLite и Qdrant, Ollama
+ * не вызывается. Коллекции Qdrant пересоздаются, чтобы не оставались устаревшие
+ * точки. Ошибка Qdrant не портит уже сохранённый SQLite-индекс.</p>
  *
  * <p>При ошибке печатает сообщение в stderr и завершается с кодом 1.</p>
  */
@@ -33,6 +45,8 @@ public final class DocumentIndexCli {
     private static final String DEFAULT_DB = "data/day21-index.db";
     private static final String DEFAULT_MODEL = "bge-m3";
     private static final String DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
+    private static final String DEFAULT_QDRANT_URL = "http://127.0.0.1:6333";
+    private static final Duration QDRANT_TIMEOUT = Duration.ofSeconds(30);
     private static final int DEFAULT_SIZE = 1000;
     private static final int DEFAULT_BATCH = 16;
 
@@ -53,9 +67,12 @@ public final class DocumentIndexCli {
 
     private static void run(String[] args) throws IOException {
         String db = DEFAULT_DB;
+        boolean dbExplicit = false;
         String outPath = null;
         String model = DEFAULT_MODEL;
         String ollamaUrl = DEFAULT_OLLAMA_URL;
+        String qdrantUrl = null;
+        boolean qdrantOnly = false;
         int fixedSize = DEFAULT_SIZE;
         int targetSize = DEFAULT_SIZE;
 
@@ -68,6 +85,10 @@ public final class DocumentIndexCli {
                 key = arg.substring(0, equals);
                 value = arg.substring(equals + 1);
             }
+            if ("--qdrant-only".equals(key)) {
+                qdrantOnly = value == null || booleanValue(key, value);
+                continue;
+            }
             if (value == null) {
                 if (index + 1 >= args.length) {
                     throw new IllegalArgumentException("для " + key + " нужно значение");
@@ -75,14 +96,22 @@ public final class DocumentIndexCli {
                 value = args[++index];
             }
             switch (key) {
-                case "--db" -> db = value;
+                case "--db" -> {
+                    db = value;
+                    dbExplicit = true;
+                }
                 case "--out" -> outPath = value;
                 case "--model" -> model = value;
                 case "--ollama-url" -> ollamaUrl = value;
+                case "--qdrant-url" -> qdrantUrl = value;
                 case "--fixed-size" -> fixedSize = positive(key, value);
                 case "--target-size" -> targetSize = positive(key, value);
                 default -> throw new IllegalArgumentException("неизвестный аргумент " + key);
             }
+        }
+        if (qdrantOnly) {
+            loadOnlyFromDb(db, dbExplicit, qdrantUrl, outPath);
+            return;
         }
         Path dbPath = Path.of(db);
         DocumentIndexStore store = new SqliteDocumentIndexStore(db);
@@ -91,6 +120,14 @@ public final class DocumentIndexCli {
         IndexRunner runner = new IndexRunner(dbPath.toString(), store, port,
                 fixedSize, targetSize, System.out);
         IndexRunner.Report report = runner.run();
+        if (qdrantUrl != null) {
+            try {
+                loadToQdrant(store, qdrantUrl);
+            } catch (VectorIndexException e) {
+                throw new IllegalStateException("SQLite-индекс сохранён в " + db
+                        + ", но загрузка в Qdrant не удалась: " + e.getMessage(), e);
+            }
+        }
         PrintStream out = System.out;
         if (outPath == null) {
             out.println("JSON: не задан (--out)");
@@ -106,6 +143,31 @@ public final class DocumentIndexCli {
         out.println("JSON: " + jsonPath);
     }
 
+    private static void loadOnlyFromDb(String db, boolean dbExplicit, String qdrantUrl,
+                                       String outPath) {
+        if (!dbExplicit) {
+            throw new IllegalArgumentException("--qdrant-only требует явный --db");
+        }
+        Path dbPath = Path.of(db);
+        if (!Files.isRegularFile(dbPath)) {
+            throw new IllegalArgumentException("Файл БД не найден: " + db
+                    + " (--qdrant-only не создаёт БД)");
+        }
+        DocumentIndexStore store = new SqliteDocumentIndexStore(db);
+        String url = qdrantUrl == null ? DEFAULT_QDRANT_URL : qdrantUrl;
+        loadToQdrant(store, url);
+        if (outPath != null) {
+            System.out.println("JSON: не создаётся в режиме --qdrant-only");
+        }
+    }
+
+    private static void loadToQdrant(DocumentIndexStore store, String url) {
+        VectorIndexPort index = new QdrantVectorIndex(url, QDRANT_TIMEOUT);
+        QdrantIndexLoader.Report report = new QdrantIndexLoader(System.out)
+                .loadAll(store, index, true);
+        System.out.printf(Locale.ROOT, "Qdrant: %s, точек %d%n", url, report.totalPoints());
+    }
+
     private static int positive(String key, String value) {
         int parsed;
         try {
@@ -117,6 +179,16 @@ public final class DocumentIndexCli {
             throw new IllegalArgumentException(key + " должен быть положительным: " + parsed);
         }
         return parsed;
+    }
+
+    private static boolean booleanValue(String key, String value) {
+        if ("true".equalsIgnoreCase(value)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(value)) {
+            return false;
+        }
+        throw new IllegalArgumentException(key + " ожидает true или false, получено " + value);
     }
 
     static String toJson(IndexRunner.Report report) throws IOException {

@@ -200,6 +200,12 @@ public final class DefaultAgentRuntime implements AgentRuntime {
 
     @Override
     public AgentTurnResult run(AgentSession session, String userMessage, Consumer<AgentEvent> events) {
+        return run(session, userMessage, null, events);
+    }
+
+    @Override
+    public AgentTurnResult run(AgentSession session, String userMessage,
+                               String extraSystemBlock, Consumer<AgentEvent> events) {
         events.accept(new AgentEvent.TurnStarted(session.id()));
         List<AgentMessage> messages = new ArrayList<>(session.messages());
         messages.add(new AgentMessage(
@@ -218,6 +224,11 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                 if (!systemPrompt.isBlank()) {
                     context.add(new AgentMessage(
                             "system", Role.SYSTEM, systemPrompt, List.of(), null, null,
+                            null, Instant.now(clock)));
+                }
+                if (extraSystemBlock != null && !extraSystemBlock.isBlank()) {
+                    context.add(new AgentMessage(
+                            "rag-context", Role.SYSTEM, extraSystemBlock, List.of(), null, null,
                             null, Instant.now(clock)));
                 }
                 switch (session.strategy()) {
