@@ -17,6 +17,9 @@ const state = {
   pipeline: null,
   pipelineConfig: null,
   rag: null,
+  currentStrategy: '',
+  taskMemory: null,
+  dialogueError: '',
   scheduleOpenId: null,
   scheduleRefresh: null,
   stats: { turns: 0, steps: 0, prompt: 0, completion: 0, tps: null, lastTotal: 0,
@@ -186,6 +189,9 @@ async function deleteSession(id) {
 
 async function openSession(id) {
   state.current = await api(`/api/sessions/${id}`);
+  state.currentStrategy = normalizeStrategy(state.current?.strategy);
+  state.taskMemory = null;
+  state.dialogueError = '';
   state.stats = { turns: 0, steps: 0, prompt: 0, completion: 0, tps: null, lastTotal: 0 };
   state.feed = [];
   state.toolCards.clear();
@@ -209,6 +215,13 @@ async function openSession(id) {
   }
   renderMessages();
   rebuildPipeline();
+  renderDialogueMode();
+  if (state.rag) renderRagStatus();
+  if (dialogueEnabled()) {
+    await loadTaskMemory();
+  } else {
+    renderTaskMemory(null);
+  }
   await refreshMetrics();
 }
 
@@ -569,6 +582,210 @@ function formatScore(value) {
   return Number.isFinite(number) ? number.toFixed(2) : '—';
 }
 
+/* ---------------- День 25: режим диалога и память задачи ---------------- */
+
+/** Стратегия сессии; неизвестное значение считается обычным чатом. */
+function normalizeStrategy(value) {
+  const text = String(value == null ? '' : value).trim().toLowerCase();
+  return text || 'full';
+}
+
+/** Режим диалога Дня 25 включён у текущей сессии. */
+function dialogueEnabled() {
+  return state.currentStrategy === 'dialogue';
+}
+
+/** Состояние тумблера режима: только пустой чат, после включения — закреплён. */
+function renderDialogueMode() {
+  const toggle = $('dialogue-toggle');
+  if (!toggle) return;
+  const enabled = dialogueEnabled();
+  // История в state может отставать от DOM до перезагрузки сессии.
+  const hasMessages = (state.current?.messages || []).length > 0
+    || ($('messages')?.querySelectorAll('.message').length > 0);
+  toggle.checked = enabled;
+  toggle.disabled = enabled || hasMessages || state.streaming;
+
+  const lock = $('dialogue-lock-state');
+  if (lock) {
+    lock.classList.remove('active', 'bad');
+    if (enabled) {
+      lock.textContent = 'включён и закреплён';
+      lock.classList.add('active');
+    } else if (state.dialogueError) {
+      lock.textContent = state.dialogueError;
+      lock.classList.add('bad');
+    } else if (hasMessages) {
+      lock.textContent = 'включается в начале чата';
+    } else {
+      lock.textContent = 'выключен';
+    }
+  }
+
+  const hint = $('dialogue-hint');
+  if (hint) {
+    if (enabled) {
+      hint.textContent = 'Восстановление вопроса, сверка поиска и память задачи. '
+        + 'Режим закреплён до конца чата.';
+    } else if (hasMessages) {
+      hint.textContent = 'Включить режим диалога можно только в начале чата, до первого сообщения.';
+    } else if (state.dialogueError) {
+      hint.textContent = 'Восстановление вопроса, сверка поиска и память задачи. '
+        + 'Включается до первого сообщения и не выключается.';
+    } else {
+      hint.textContent = 'Восстановление вопроса, сверка поиска и память задачи. '
+        + 'Включается до первого сообщения и не выключается.';
+    }
+    hint.title = hint.textContent;
+  }
+
+  const ragToggle = $('rag-toggle');
+  if (enabled && ragToggle) {
+    ragToggle.checked = true;
+    ragToggle.disabled = true;
+    ragToggle.title = 'В режиме диалога поиск по локальной базе включён и закреплён';
+  }
+
+  const panel = $('task-memory-panel');
+  if (panel) panel.classList.toggle('hidden', !enabled);
+}
+
+/** Включает режим диалога через PATCH; после успеха тумблер закреплён. */
+async function enableDialogueMode() {
+  const toggle = $('dialogue-toggle');
+  if (!toggle || !toggle.checked || dialogueEnabled()) {
+    renderDialogueMode();
+    return;
+  }
+  if (!state.current) {
+    toggle.checked = false;
+    renderDialogueMode();
+    return;
+  }
+  state.dialogueError = '';
+  toggle.disabled = true;
+  const lock = $('dialogue-lock-state');
+  if (lock) lock.textContent = 'включаем…';
+  try {
+    const updated = await api(`/api/sessions/${state.current.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ strategy: 'dialogue' })
+    });
+    state.current = {
+      ...state.current,
+      ...(updated || {}),
+      strategy: (updated && updated.strategy) || 'dialogue'
+    };
+    state.currentStrategy = 'dialogue';
+    renderDialogueMode();
+    renderRagStatus();
+    renderMessages();
+    renderSessions();
+    await loadTaskMemory();
+    pushFeed({ kind: 'muted', time: timeNow(), text: 'режим диалога включён', meta: '' });
+  } catch (e) {
+    if (toggle) toggle.checked = false;
+    state.currentStrategy = normalizeStrategy(state.current?.strategy);
+    state.dialogueError = 'не удалось включить режим: ' + e.message;
+    renderDialogueMode();
+    renderRagStatus();
+  }
+}
+
+function memoryKey(value) {
+  const text = String(value == null ? '' : value).trim().toLowerCase().replace(/ё/g, 'е');
+  const aliases = {
+    'цель': 'цель', 'цели': 'цель', 'задача': 'цель',
+    'ограничение': 'ограничение', 'ограничения': 'ограничение',
+    'уточнено': 'уточнено', 'уточнение': 'уточнено', 'уточнения': 'уточнено'
+  };
+  return aliases[text] || text;
+}
+
+/** Значение записи памяти: LIST-массивы — через «; ». */
+function memoryDisplay(record) {
+  if (!record) return '';
+  const items = Array.isArray(record.items) ? record.items : null;
+  if (items && items.length) {
+    return items
+      .map(item => (item && typeof item === 'object' ? (item.v || item.value || '') : item))
+      .filter(text => String(text == null ? '' : text).trim())
+      .join('; ');
+  }
+  const raw = record.value == null ? '' : String(record.value);
+  if (record.kind === 'LIST' || String(record.kind || '').toUpperCase() === 'LIST') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed
+          .map(item => (item && typeof item === 'object' ? (item.v || item.value || '') : item))
+          .filter(text => String(text == null ? '' : text).trim())
+          .join('; ');
+      }
+    } catch (e) { /* legacy-значение строкой */ }
+  }
+  return raw;
+}
+
+/** Записи памяти задачи: сначала longTerm, затем рабочая память сессии. */
+function collectMemoryRecords(data) {
+  const records = new Map();
+  [data?.longTerm, data?.working].forEach(list => {
+    (Array.isArray(list) ? list : []).forEach(record => {
+      if (!record || record.key == null) return;
+      records.set(memoryKey(record.key), record);
+    });
+  });
+  return records;
+}
+
+function renderTaskMemory(data) {
+  const panel = $('task-memory-panel');
+  if (!panel) return;
+  panel.classList.toggle('hidden', !dialogueEnabled());
+  const records = collectMemoryRecords(data || {});
+  const goal = memoryDisplay(records.get('цель'));
+  const constraints = memoryDisplay(records.get('ограничение'));
+  const clarified = memoryDisplay(records.get('уточнено'));
+  const goalEl = $('task-memory-goal');
+  const constraintsEl = $('task-memory-constraints');
+  const clarifiedEl = $('task-memory-clarified');
+  const statusEl = $('task-memory-status');
+  if (goalEl) goalEl.textContent = goal || '—';
+  if (constraintsEl) constraintsEl.textContent = constraints || '—';
+  if (clarifiedEl) clarifiedEl.textContent = clarified || '—';
+  if (statusEl) {
+    const active = !!(goal || constraints || clarified);
+    statusEl.textContent = active ? 'память активна' : 'память пуста';
+    statusEl.classList.toggle('active', active);
+  }
+}
+
+/** Обновляет панель памяти по GET /api/memory после хода и при открытии сессии. */
+async function loadTaskMemory() {
+  if (!state.current) {
+    renderTaskMemory(null);
+    return;
+  }
+  if (!dialogueEnabled()) {
+    state.taskMemory = null;
+    renderTaskMemory(null);
+    return;
+  }
+  const statusEl = $('task-memory-status');
+  try {
+    state.taskMemory = await api(`/api/memory?sessionId=${encodeURIComponent(state.current.id)}`);
+    renderTaskMemory(state.taskMemory);
+  } catch (e) {
+    state.taskMemory = null;
+    renderTaskMemory(null);
+    if (statusEl) {
+      statusEl.textContent = 'память недоступна: ' + e.message;
+      statusEl.classList.remove('active');
+    }
+  }
+}
+
 async function loadRagStatus() {
   try {
     state.rag = await api('/api/rag/status');
@@ -607,14 +824,22 @@ function renderRagStatus() {
   status.textContent = text;
   status.classList.toggle('bad', !!rag.enabled && !rag.available);
   const usable = !!rag.enabled && !!rag.available;
+  const dialogue = dialogueEnabled();
   const mode = $('rag-mode');
   const index = $('rag-index');
   if (!state.streaming) {
-    toggle.disabled = !usable;
-    if (!usable) toggle.checked = false;
-    toggle.title = usable
-      ? 'Ответ только по найденным фрагментам'
-      : (rag.reason || 'RAG недоступен');
+    if (dialogue) {
+      // Режим диалога принудительно включает локальную базу и закрепляет её.
+      toggle.checked = true;
+      toggle.disabled = true;
+      toggle.title = 'В режиме диалога поиск по локальной базе включён и закреплён';
+    } else {
+      toggle.disabled = !usable;
+      if (!usable) toggle.checked = false;
+      toggle.title = usable
+        ? 'Ответ только по найденным фрагментам'
+        : (rag.reason || 'RAG недоступен');
+    }
     if (mode) {
       mode.disabled = !usable;
       mode.title = usable ? 'Какие этапы выполняет поиск' : (rag.reason || 'RAG недоступен');
@@ -627,6 +852,7 @@ function renderRagStatus() {
 }
 
 function originLabel(origin) {
+  if (origin === 'memory') return 'память задачи';
   if (origin === 'lexical') return 'лексика';
   if (origin === 'both') return 'оба';
   return 'вектор';
@@ -763,12 +989,22 @@ function attachSearchBlock(live, payload) {
   trace.dataset.lexical = stats.lexicalFound == null ? '' : String(stats.lexicalFound);
   trace.dataset.fused = stats.fused == null ? '' : String(stats.fused);
   trace.dataset.context = stats.context == null ? '' : String(stats.context);
-  trace.textContent = (!stats.context && data.mode !== 'vector')
-    ? `порог ${formatScore(data.threshold)}: 0 из ${stats.vectorFound == null ? 0 : stats.vectorFound} → отказ`
-    : ragTraceText(data);
+  const memoryOnly = data.memoryOnly === true;
+  trace.dataset.memoryOnly = memoryOnly ? 'true' : '';
+  if (memoryOnly) {
+    // Пустой контекст, но ответ строится по памяти задачи: это не отказ.
+    trace.setAttribute('data-testid', 'memory-only-trace');
+    trace.textContent = 'фрагментов нет, ответ из памяти задачи';
+  } else {
+    trace.textContent = (!stats.context && data.mode !== 'vector')
+      ? `порог ${formatScore(data.threshold)}: 0 из ${stats.vectorFound == null ? 0 : stats.vectorFound} → отказ`
+      : ragTraceText(data);
+  }
   box.appendChild(trace);
 
-  if (data.mode === 'full') {
+  // В режиме диалога старый блок «поисковый запрос» не рисуется: его роль
+  // выполняет строка восстановления из rag_restore.
+  if (data.mode === 'full' && !dialogueEnabled()) {
     const query = document.createElement('div');
     query.className = 'rag-query';
     query.textContent = data.rewriteChanged
@@ -801,6 +1037,182 @@ function attachSearchBlock(live, payload) {
 
   live.el.querySelector('.rag-search')?.remove();
   live.el.insertBefore(box, live.text);
+  // rag_restore может прийти раньше rag_context: восстанавливаем блок сверки.
+  if (live.ragRestore) attachRestore(live, live.ragRestore);
+}
+
+/* ---------------- День 25: строка восстановления и сверка поиска ---------------- */
+
+function chunkTail(value) {
+  const text = String(value == null ? '' : value);
+  return text ? (text.length > 14 ? '…' + text.slice(-14) : text) : '—';
+}
+
+/** Ключ чанка для сравнения top-5: chunkId, иначе source+section. */
+function topItemKey(item) {
+  const data = item || {};
+  const chunkId = data.chunkId == null ? '' : String(data.chunkId);
+  if (chunkId) return chunkId;
+  return String(data.source || '') + '|' + cleanSection(data.section);
+}
+
+/** Короткая метка чанка: source/section либо хвост chunkId. */
+function topItemLabel(item) {
+  const data = item || {};
+  const source = data.source == null ? '' : String(data.source);
+  const section = cleanSection(data.section);
+  if (source || section) return [source, section].filter(Boolean).join(' · ');
+  return chunkTail(data.chunkId);
+}
+
+function insertAfterSearchTrace(box, node) {
+  const trace = box.querySelector('.rag-trace');
+  if (trace) trace.insertAdjacentElement('afterend', node);
+  else box.insertBefore(node, box.firstChild);
+}
+
+/** Строка «Вопрос: исходная фраза → восстановленный вопрос». */
+function attachRestore(live, payload) {
+  if (!live || !live.el || !dialogueEnabled()) return;
+  const data = payload || {};
+  const box = ensureSearchBox(live);
+  box.querySelectorAll('.rag-restore-line').forEach(node => node.remove());
+
+  const original = data.original == null ? '' : String(data.original);
+  const restored = data.restored == null ? '' : String(data.restored);
+  const error = String(data.error == null ? '' : data.error).trim();
+  const changed = data.changed !== false;
+
+  const line = document.createElement('div');
+  line.className = 'rag-restore-line';
+  line.dataset.changed = changed ? 'true' : 'false';
+  const top = document.createElement('div');
+  top.className = 'rag-restore-top';
+  const label = document.createElement('span');
+  label.className = 'rag-restore-label';
+  label.textContent = 'Вопрос:';
+  const originalEl = document.createElement('span');
+  originalEl.className = 'rag-restore-original';
+  originalEl.setAttribute('data-testid', 'restore-original');
+  originalEl.textContent = original || '—';
+  top.appendChild(label);
+  top.appendChild(originalEl);
+
+  const arrow = document.createElement('span');
+  arrow.className = 'rag-restore-arrow';
+  arrow.textContent = '→';
+  const restoredEl = document.createElement('span');
+  restoredEl.className = 'rag-restore-restored';
+  restoredEl.setAttribute('data-testid', 'restore-restored');
+  restoredEl.textContent = restored || original || '—';
+  top.appendChild(arrow);
+  top.appendChild(restoredEl);
+
+  const badge = document.createElement('span');
+  badge.setAttribute('data-testid', 'restore-badge');
+  if (error) {
+    // Ошибка восстановления: показываем исходную и подставленную фразы,
+    // причину пишем вместо бейджа «восстановлен из истории».
+    line.dataset.error = 'true';
+    badge.className = 'rag-restore-error';
+    badge.textContent = 'восстановление не удалось: ' + error;
+    badge.title = error;
+  } else {
+    badge.className = 'rag-restore-badge ' + (changed ? 'changed' : 'complete');
+    badge.textContent = changed ? 'восстановлен из истории' : 'уже полный';
+  }
+  top.appendChild(badge);
+  line.appendChild(top);
+  insertAfterSearchTrace(box, line);
+  attachCompare(live, box, data);
+}
+
+/** Строка top-5 одного поиска с пометками «общий» / «только …». */
+function compareRow(heading, items, otherKeys, side) {
+  const row = document.createElement('div');
+  row.className = 'rag-compare-row';
+  row.setAttribute('data-testid', side === 'raw' ? 'compare-raw' : 'compare-restored');
+  row.dataset.side = side;
+
+  const head = document.createElement('div');
+  head.className = 'rag-compare-head';
+  head.textContent = heading;
+  row.appendChild(head);
+
+  if (!items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'rag-compare-empty muted';
+    empty.textContent = 'кандидатов нет';
+    row.appendChild(empty);
+    return row;
+  }
+
+  const list = document.createElement('ol');
+  list.className = 'rag-compare-list';
+  items.forEach((item, position) => {
+    const data = item || {};
+    const common = otherKeys.has(topItemKey(data));
+    const markClass = common ? 'common' : (side === 'raw' ? 'raw-only' : 'restored-only');
+    const markText = common
+      ? 'общий'
+      : (side === 'raw' ? 'только в исходной' : 'только после восстановления');
+    const element = document.createElement('li');
+    element.className = 'rag-compare-item';
+    element.dataset.rank = data.rank == null ? String(position + 1) : String(data.rank);
+    element.dataset.chunkId = data.chunkId == null ? '' : String(data.chunkId);
+    element.dataset.chunk = data.chunkId == null ? '' : String(data.chunkId);
+    element.dataset.source = data.source || '';
+    element.dataset.section = cleanSection(data.section);
+    element.dataset.common = common ? 'true' : 'false';
+    element.title = topItemLabel(data);
+    const label = document.createElement('span');
+    label.className = 'rag-compare-label';
+    label.textContent = topItemLabel(data);
+    const mark = document.createElement('span');
+    mark.className = 'rag-compare-mark ' + markClass;
+    mark.setAttribute('data-testid', side === 'raw' ? 'compare-mark-raw' : 'compare-mark-restored');
+    mark.dataset.mark = markClass;
+    mark.textContent = markText;
+    element.appendChild(label);
+    element.appendChild(mark);
+    list.appendChild(element);
+  });
+  row.appendChild(list);
+  return row;
+}
+
+/** Компактный блок «Сверка поиска» по rag_restore. */
+function attachCompare(live, box, data) {
+  box.querySelectorAll('.rag-compare').forEach(node => node.remove());
+  if (String(data.error == null ? '' : data.error).trim()) return;
+  const changed = data.changed !== false;
+  const rawTop = Array.isArray(data.rawTop) ? data.rawTop : [];
+  const restoredTop = Array.isArray(data.restoredTop) ? data.restoredTop : [];
+
+  const block = document.createElement('div');
+  block.className = 'rag-compare';
+  block.setAttribute('data-testid', 'compare-block');
+  block.dataset.changed = changed ? 'true' : 'false';
+  const title = document.createElement('div');
+  title.className = 'rag-compare-title';
+  title.textContent = 'Сверка поиска';
+  block.appendChild(title);
+
+  if (!changed) {
+    const note = document.createElement('div');
+    note.className = 'rag-compare-note muted';
+    note.textContent = 'вопрос не менялся, сверка не требуется';
+    block.appendChild(note);
+  } else {
+    const rawKeys = new Set(rawTop.map(topItemKey));
+    const restoredKeys = new Set(restoredTop.map(topItemKey));
+    block.appendChild(compareRow('Исходная фраза', rawTop, restoredKeys, 'raw'));
+    block.appendChild(compareRow('Восстановленный вопрос', restoredTop, rawKeys, 'restored'));
+  }
+
+  const line = box.querySelector('.rag-restore-line');
+  if (line) line.insertAdjacentElement('afterend', block);
+  else box.appendChild(block);
 }
 
 /* ---------------- RAG: источники и цитаты из ответа модели ---------------- */
@@ -840,7 +1252,43 @@ function ensureSearchBox(live) {
 }
 
 function clearSourceRows(box) {
-  box.querySelectorAll('.rag-source, .rag-empty, .rag-parse-error').forEach(row => row.remove());
+  box.querySelectorAll('.rag-source, .rag-empty, .rag-parse-error, .rag-memory-source')
+    .forEach(row => row.remove());
+}
+
+/** Источник из блока «Память задачи»: [M] память задачи · <ключ>, без chunk и score. */
+function appendMemorySourceRow(box, source, index) {
+  const data = source || {};
+  const section = cleanSection(data.section);
+  const row = document.createElement('div');
+  row.className = 'rag-memory-source';
+  row.dataset.source = data.source || 'память задачи';
+  row.dataset.section = section;
+  row.dataset.origin = 'memory';
+  row.dataset.index = index == null ? '' : String(index);
+  // Совместимость с чтением источников как .rag-source: chunk/score пустые.
+  row.dataset.chunkId = '';
+  row.dataset.score = '';
+  const badge = document.createElement('span');
+  badge.className = 'rag-memory-index';
+  badge.textContent = '[M]';
+  const title = document.createElement('span');
+  title.className = 'rag-memory-title';
+  title.textContent = 'память задачи';
+  const sectionEl = document.createElement('span');
+  sectionEl.className = 'rag-memory-section';
+  sectionEl.textContent = '· ' + (section || '—');
+  row.appendChild(badge);
+  row.appendChild(title);
+  row.appendChild(sectionEl);
+  box.appendChild(row);
+}
+
+/** Все непустые источники ответа пришли из памяти задачи. */
+function memoryOnlySources(evidence) {
+  const sources = (evidence && evidence.sources) || [];
+  return sources.length > 0
+    && sources.every(source => source && source.origin === 'memory');
 }
 
 function attachEvidenceSources(live, box, payload) {
@@ -859,7 +1307,15 @@ function attachEvidenceSources(live, box, payload) {
     return;
   }
   const chunkIndex = ragChunkIndex(live);
-  sources.forEach(source => appendEvidenceSourceRow(box, source, chunkIndex));
+  let memoryPosition = 0;
+  sources.forEach(source => {
+    if (source && source.origin === 'memory') {
+      memoryPosition += 1;
+      appendMemorySourceRow(box, source, memoryPosition);
+    } else {
+      appendEvidenceSourceRow(box, source, chunkIndex);
+    }
+  });
 }
 
 function attachParseError(box, evidence) {
@@ -935,6 +1391,15 @@ function attachCitations(live, evidence) {
   live.el.insertBefore(box, live.time);
 }
 
+/** Ответ построен по памяти задачи: цитаты из фрагментов не требуются. */
+function attachMemoryAnswer(live) {
+  const box = document.createElement('div');
+  box.className = 'rag-memory-answer';
+  box.setAttribute('data-testid', 'memory-answer');
+  box.textContent = 'ответ из памяти задачи, цитаты не требуются';
+  live.el.insertBefore(box, live.time);
+}
+
 /**
  * Показывает evidence: обязательные источники модели, цитаты со статусами или
  * детерминированный отказ. Повторное событие заменяет блоки, а не дублирует.
@@ -944,13 +1409,20 @@ function attachEvidence(live, payload) {
   const evidence = payload || {};
   live.ragEvidence = evidence;
   const box = ensureSearchBox(live);
-  live.el.querySelectorAll('.rag-citations, .rag-refusal').forEach(node => node.remove());
+  live.el.querySelectorAll('.rag-citations, .rag-refusal, .rag-memory-answer')
+    .forEach(node => node.remove());
   attachEvidenceSources(live, box, evidence);
   if (evidence.refusal) {
     attachRefusal(live, evidence);
     return;
   }
   attachParseError(box, evidence);
+  const quotes = evidence.quotes || [];
+  if (!quotes.length && memoryOnlySources(evidence)) {
+    // Все утверждения из памяти задачи: вместо пустого блока цитат — строка.
+    attachMemoryAnswer(live);
+    return;
+  }
   attachCitations(live, evidence);
 }
 
@@ -978,7 +1450,8 @@ async function sendMessage() {
   if (!state.current) await createSession();
   if (!state.current) return;
 
-  const useRag = !!$('rag-toggle')?.checked;
+  // В режиме диалога поиск по локальной базе обязателен (и закреплён в UI).
+  const useRag = dialogueEnabled() || !!$('rag-toggle')?.checked;
   const ragMode = $('rag-mode')?.value || 'full';
   const ragStrategy = $('rag-index')?.value || 'structural';
   state.streaming = true;
@@ -986,6 +1459,7 @@ async function sendMessage() {
   input.disabled = true;
   $('send-button').disabled = true;
   if ($('rag-toggle')) $('rag-toggle').disabled = true;
+  renderDialogueMode();
   $('messages').querySelector('.welcome')?.remove();
   $('messages').appendChild(userBubble(content));
   const live = createLiveAssistant();
@@ -1032,7 +1506,9 @@ async function sendMessage() {
     state.streaming = false;
     input.disabled = false;
     $('send-button').disabled = false;
+    renderDialogueMode();
     renderRagStatus();
+    if (dialogueEnabled()) void loadTaskMemory();
     input.focus();
     await loadSessions();
   }
@@ -1092,11 +1568,29 @@ function handleEvent(kind, payload, live, hooks) {
     warning.classList.remove('hidden');
     pushFeed({ kind: 'error', time: timeNow(), text: 'контекст близок к лимиту', meta: '' });
   } else if (kind === 'rag_context') {
+    live.ragContext = payload;
     live.ragChunks = payload.chunks || [];
     attachSearchBlock(live, payload);
     const count = (payload.chunks || []).length;
-    pushFeed({ kind: 'muted', time: timeNow(), text: `RAG · источников ${count}`, meta: '' });
+    pushFeed({
+      kind: 'muted', time: timeNow(),
+      text: payload.memoryOnly === true
+        ? 'RAG · фрагментов нет, ответ из памяти задачи'
+        : `RAG · источников ${count}`,
+      meta: ''
+    });
     live.text.textContent = '…';
+  } else if (kind === 'rag_restore') {
+    live.ragRestore = payload;
+    attachRestore(live, payload);
+    const changed = payload && payload.changed !== false;
+    pushFeed({
+      kind: 'muted', time: timeNow(),
+      text: payload && payload.error
+        ? 'RAG · восстановление не удалось'
+        : (changed ? 'RAG · сверка top-5' : 'RAG · вопрос не менялся'),
+      meta: ''
+    });
   } else if (kind === 'rag_evidence') {
     attachEvidence(live, payload);
     const count = (payload.quotes || []).length;
@@ -1122,6 +1616,7 @@ function handleEvent(kind, payload, live, hooks) {
     hooks.onFinal(content);
     pushFeed({ kind: 'final', time: timeNow(), text: 'ответ готов', meta: '' });
     refreshMetrics();
+    if (dialogueEnabled()) void loadTaskMemory();
   } else if (kind === 'agent_error') {
     const message = String(payload.message || '');
     live.text.textContent = 'Ошибка: ' + (message.length > 400 ? message.slice(0, 400) + '…' : message);
@@ -1360,6 +1855,10 @@ function bind() {
   $('schedule-delete').addEventListener('click', deleteSchedule);
   $('schedule-runs-modal').addEventListener('click', (event) => {
     if (event.target === $('schedule-runs-modal')) closeScheduleRuns();
+  });
+  $('dialogue-toggle').addEventListener('change', () => {
+    if ($('dialogue-toggle').checked) enableDialogueMode();
+    else renderDialogueMode();
   });
   $('rag-toggle').addEventListener('change', () => {
     if ($('rag-toggle').checked && !(state.rag && state.rag.available)) {

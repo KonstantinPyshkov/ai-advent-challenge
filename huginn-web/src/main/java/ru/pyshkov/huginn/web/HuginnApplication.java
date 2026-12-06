@@ -16,6 +16,7 @@ import ru.pyshkov.huginn.agent.jobs.QuoteMonitorJob;
 import ru.pyshkov.huginn.agent.jobs.ScheduleConfig;
 import ru.pyshkov.huginn.agent.jobs.ScheduleService;
 import ru.pyshkov.huginn.agent.jobs.ScheduleStore;
+import ru.pyshkov.huginn.agent.rag.DialogueQuestionRestorer;
 import ru.pyshkov.huginn.agent.rag.LexicalIndexProvider;
 import ru.pyshkov.huginn.agent.rag.QdrantVectorIndex;
 import ru.pyshkov.huginn.agent.rag.QueryRewriter;
@@ -388,6 +389,18 @@ public class HuginnApplication {
     @Bean
     QueryRewriter ragQueryRewriter(ModelPort model, RagConfig config) {
         return new QueryRewriter(model, Duration.ofSeconds(config.rewriteTimeoutSeconds()),
+                config.rewriteMaxTokens());
+    }
+
+    /**
+     * Восстановление полного вопроса из истории для режима диалога: тот же
+     * таймаут и лимит токенов, что у переформулировки. История — до 10 реплик,
+     * лимит ответа 300 символов задан в самом компоненте.
+     */
+    @Bean
+    DialogueQuestionRestorer dialogueQuestionRestorer(ModelPort model, RagConfig config) {
+        return new DialogueQuestionRestorer(model,
+                Duration.ofSeconds(config.rewriteTimeoutSeconds()),
                 config.rewriteMaxTokens());
     }
 

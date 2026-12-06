@@ -21,6 +21,10 @@ public final class RagAnswerProcessorSelfTest {
         refusal();
         noBlocks();
         fallbackOnFailure();
+        memorySource();
+        mixedSources();
+        memoryQuoteIsNotCounted();
+        memoryOnlySourcesRequiresNonEmptyMemoryList();
         System.out.println("RagAnswerProcessorSelfTest OK");
     }
 
@@ -160,6 +164,96 @@ public final class RagAnswerProcessorSelfTest {
                 "parseError=" + answer.parseError());
         require(answer.parseError().contains("boom"), "parseError=" + answer.parseError());
         require(answer.sources().isEmpty() && answer.quotes().isEmpty(), "блоки при сбое");
+    }
+
+    private static void memorySource() {
+        String raw = """
+                Цель — собрать отчёт.
+                Источники:
+                [M] память задачи · цель
+                """;
+        RagAnswer answer = PROCESSOR.process(raw, CONTEXT);
+        require("Цель — собрать отчёт.".equals(answer.answer()), "answer=" + answer.answer());
+        require(answer.sources().size() == 1, "sources=" + answer.sources().size());
+        RagSource source = answer.sources().get(0);
+        require(source.index() < 0, "memory index=" + source.index());
+        require("память задачи".equals(source.source()), "source=" + source.source());
+        require("цель".equals(source.section()), "section=" + source.section());
+        require(source.chunkId().isEmpty(), "chunkId=" + source.chunkId());
+        require(source.score() == 0.0, "score=" + source.score());
+        require(RagSource.ORIGIN_MEMORY.equals(source.origin()), "origin=" + source.origin());
+        require(answer.sourcesPresent(), "sourcesPresent=false");
+        require(!answer.quotesPresent(), "quotesPresent=true");
+        require(answer.verifiedCount() == 0 && answer.unverifiedCount() == 0,
+                "counts=" + answer.verifiedCount() + "/" + answer.unverifiedCount());
+        require(answer.memoryOnlySources(), "memoryOnlySources=false");
+
+        RagAnswer chunkKey = PROCESSOR.process("""
+                Ответ.
+                Источники:
+                [M] память задачи · c1
+                """, CONTEXT);
+        require(chunkKey.sources().get(0).chunkId().isEmpty(),
+                "memory-источник подставил chunkId: " + chunkKey.sources().get(0));
+        require(chunkKey.sources().get(0).score() == 0.0,
+                "memory-источник получил score чанка");
+    }
+
+    private static void mixedSources() {
+        String raw = """
+                Ответ по фрагменту и памяти.
+                Источники:
+                [1] data/a.md · Глава 1 · c1
+                [M] память задачи · цель
+                Цитаты:
+                [1] «Москва основана в 1147 году»
+                """;
+        RagAnswer answer = PROCESSOR.process(raw, CONTEXT);
+        require(answer.sources().size() == 2, "sources=" + answer.sources().size());
+        require(answer.sources().get(0).index() == 1, "документный индекс изменён");
+        require(answer.sources().get(0).origin().isEmpty(),
+                "origin документа: " + answer.sources().get(0).origin());
+        require(answer.sources().get(1).index() < 0, "memory-индекс не отрицательный");
+        require(RagSource.ORIGIN_MEMORY.equals(answer.sources().get(1).origin()),
+                "origin памяти: " + answer.sources().get(1).origin());
+        require(answer.quotes().size() == 1 && answer.verifiedCount() == 1,
+                "цитаты документа: " + answer.quotes().size()
+                        + "/" + answer.verifiedCount());
+        require(!answer.memoryOnlySources(), "смешанные источники названы memory-only");
+    }
+
+    private static void memoryQuoteIsNotCounted() {
+        String raw = """
+                Ответ из памяти.
+                Источники:
+                [M] память задачи · цель
+                Цитаты:
+                [M] «Цель — собрать отчёт»
+                """;
+        RagAnswer answer = PROCESSOR.process(raw, CONTEXT);
+        require(answer.quotes().isEmpty(), "memory-цитата попала в quotes");
+        require(answer.verifiedCount() == 0 && answer.unverifiedCount() == 0,
+                "counts=" + answer.verifiedCount() + "/" + answer.unverifiedCount());
+        require(answer.parseError().contains("цитата на память задачи пропущена"),
+                "parseError=" + answer.parseError());
+        require(answer.memoryOnlySources(), "memoryOnlySources=false");
+    }
+
+    private static void memoryOnlySourcesRequiresNonEmptyMemoryList() {
+        require(!RagAnswer.refusal("Не знаю.", "no-answer").memoryOnlySources(),
+                "отказ назван memory-only");
+        require(!new RagAnswer("Текст.", false, "", List.of(), List.of(), 0, 0,
+                        false, false, "").memoryOnlySources(),
+                "пустой список источников назван memory-only");
+        RagSource document = new RagSource(1, "data/a.md", "Глава 1", "c1", 0.5, "");
+        require(!new RagAnswer("Текст.", false, "", List.of(document), List.of(), 0, 0,
+                        true, false, "").memoryOnlySources(),
+                "документный источник назван memory-only");
+        RagSource memory = new RagSource(-1, "память задачи", "цель", "", 0.0,
+                RagSource.ORIGIN_MEMORY);
+        require(new RagAnswer("Текст.", false, "", List.of(memory), List.of(), 0, 0,
+                        true, false, "").memoryOnlySources(),
+                "memory-источник не распознан");
     }
 
     private static void require(boolean condition, String message) {

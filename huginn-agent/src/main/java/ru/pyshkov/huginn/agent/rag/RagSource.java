@@ -17,6 +17,9 @@ public record RagSource(int index,
                         double score,
                         String origin) {
 
+    /** Источник прочитан из блока «Память задачи», а не из фрагмента базы. */
+    public static final String ORIGIN_MEMORY = "memory";
+
     public RagSource {
         source = source == null ? "" : source;
         section = section == null ? "" : section;

@@ -9,12 +9,17 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import ru.pyshkov.huginn.agent.AgentService;
+import ru.pyshkov.huginn.agent.rag.DialogueQuestionRestorer;
 import ru.pyshkov.huginn.agent.rag.RagPromptBuilder;
 import ru.pyshkov.huginn.agent.rag.RagSearchPipeline;
 import ru.pyshkov.huginn.agent.rag.RagTurnResult;
 import ru.pyshkov.huginn.agent.rag.ScoredChunk;
 import ru.pyshkov.huginn.agent.rag.SearchMode;
+import ru.pyshkov.huginn.agent.rag.TaskMemoryQuestion;
+import ru.pyshkov.huginn.agent.runtime.MemoryService;
 import ru.pyshkov.huginn.core.AgentEvent;
+import ru.pyshkov.huginn.core.AgentSession;
+import ru.pyshkov.huginn.core.ConversationStore;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -30,15 +35,30 @@ import java.util.function.Consumer;
 @RequestMapping("/api")
 public class ChatController {
 
+    /**
+     * Стратегия сессии режима диалога Дня 25: восстановление вопроса из
+     * истории, поиск по полному вопросу и память задачи.
+     */
+    private static final String DIALOGUE_STRATEGY = "dialogue";
+    /** Размер сверки: обе выдачи сравниваются по top-5. */
+    private static final int COMPARISON_TOP = 5;
+
     private final AgentService service;
     private final RagRuntime rag;
+    private final ConversationStore conversations;
+    private final MemoryService memory;
+    private final DialogueQuestionRestorer restorer;
     private final ExecutorService executor;
     private final ObjectMapper json;
 
-    public ChatController(AgentService service, RagRuntime rag, ExecutorService executor,
-                          ObjectMapper json) {
+    public ChatController(AgentService service, RagRuntime rag, ConversationStore conversations,
+                          MemoryService memory, DialogueQuestionRestorer restorer,
+                          ExecutorService executor, ObjectMapper json) {
         this.service = service;
         this.rag = rag;
+        this.conversations = conversations;
+        this.memory = memory;
+        this.restorer = restorer;
         this.executor = executor;
         this.json = json;
     }
@@ -49,20 +69,30 @@ public class ChatController {
         SseEmitter emitter = new SseEmitter(300_000L);
         AtomicBoolean errorSent = new AtomicBoolean(false);
         String content = request == null ? null : request.content();
-        boolean withRag = request != null && Boolean.TRUE.equals(request.rag());
+        String ragMode = request == null ? null : request.ragMode();
+        String ragStrategy = request == null ? null : request.ragStrategy();
+        boolean ragRequested = request != null && Boolean.TRUE.equals(request.rag());
         executor.submit(() -> {
             try {
-                if (withRag) {
-                    RagRun run = ragBlock(emitter, content, request.ragMode(),
-                            request.ragStrategy());
+                AgentSession session = conversations.find(id).orElse(null);
+                boolean dialogue = session != null
+                        && DIALOGUE_STRATEGY.equals(session.strategy());
+                if (ragRequested || dialogue) {
+                    RagRun run = dialogue
+                            ? dialogueBlock(emitter, session, content, ragMode, ragStrategy)
+                            : ragBlock(emitter, content, ragMode, ragStrategy);
                     if (run == null) {
                         // rag_error уже отправлен: без RAG не отвечаем.
                         emitter.complete();
                         return;
                     }
-                    if (run.context().isEmpty()) {
+                    if (run.context().isEmpty() && !run.memoryAnswerRequired()) {
                         // Поиск не нашёл релевантных фрагментов: детерминированный
-                        // отказ без вызова модели.
+                        // отказ без вызова модели. В режиме диалога наблюдение
+                        // сохраняет извлечённые факты и память до отказа.
+                        if (dialogue) {
+                            service.observe(id, content);
+                        }
                         RagTurnResult fixed = service.sendFixed(id, content,
                                 RagPromptBuilder.THRESHOLD_REFUSAL, "threshold", event -> {
                                 });
@@ -81,8 +111,12 @@ public class ChatController {
                             }
                             send(emitter, event);
                         };
-                        RagTurnResult result = service.sendRag(id, content, run.prompt(),
-                                run.context(), wrapped);
+                        RagTurnResult result = dialogue
+                                ? service.sendRag(id, content, run.restoredQuestion(),
+                                        run.prompt(), run.context(),
+                                        run.memoryAnswerRequired(), wrapped)
+                                : service.sendRag(id, content, run.prompt(), run.context(),
+                                        wrapped);
                         emit(emitter, "rag_evidence", result.answer());
                         emitFinal(emitter, result.turn().content());
                     }
@@ -110,23 +144,17 @@ public class ChatController {
     /** Стратегия фиксированной нарезки. */
     private static final String STRATEGY_FIXED = "fixed";
 
+    /** Разобранные параметры поиска: режим, нарезка и коллекция. */
+    private record SearchSetup(SearchMode mode, String strategy, String collection) {
+    }
+
     /**
-     * Выполняет двухэтапный поиск, отправляет {@code rag_context} и строит
-     * промпт с обязательными источниками и цитатами.
+     * Проверяет режим и нарезку RAG-запроса.
      *
-     * @return промпт, полные найденные чанки и payload трассы или {@code null},
-     *         если отправлен {@code rag_error} и отвечать без RAG нельзя
+     * @return параметры поиска или {@code null}, если отправлен {@code rag_error}
      */
-    private RagRun ragBlock(SseEmitter emitter, String content, String ragMode,
-                            String ragStrategy) {
-        RagConfig config = rag.config();
-        RagSearchPipeline pipeline = rag.pipeline();
-        if (pipeline == null) {
-            String reason = config == null ? null : config.disabledReason();
-            emit(emitter, "rag_error", Map.of("message", "RAG-поиск недоступен"
-                    + (reason == null || reason.isBlank() ? "" : ": " + reason)));
-            return null;
-        }
+    private SearchSetup searchSetup(SseEmitter emitter, String ragMode, String ragStrategy,
+                                    RagConfig config) {
         SearchMode mode;
         try {
             mode = ragMode == null ? SearchMode.FULL : SearchMode.fromId(ragMode);
@@ -144,33 +172,132 @@ public class ChatController {
         }
         String collection = STRATEGY_FIXED.equals(strategy)
                 ? config.fixedCollection() : config.collection();
+        return new SearchSetup(mode, strategy, collection);
+    }
+
+    /**
+     * Выполняет двухэтапный поиск, отправляет {@code rag_context} и строит
+     * промпт с обязательными источниками и цитатами. Это прежний путь без
+     * режима диалога: переформулировка Дня 23 и отказ по порогу не меняются.
+     *
+     * @return промпт, полные найденные чанки и payload трассы или {@code null},
+     *         если отправлен {@code rag_error} и отвечать без RAG нельзя
+     */
+    private RagRun ragBlock(SseEmitter emitter, String content, String ragMode,
+                            String ragStrategy) {
+        RagConfig config = rag.config();
+        RagSearchPipeline pipeline = rag.pipeline();
+        if (pipeline == null) {
+            String reason = config == null ? null : config.disabledReason();
+            emit(emitter, "rag_error", Map.of("message", "RAG-поиск недоступен"
+                    + (reason == null || reason.isBlank() ? "" : ": " + reason)));
+            return null;
+        }
+        SearchSetup setup = searchSetup(emitter, ragMode, ragStrategy, config);
+        if (setup == null) {
+            return null;
+        }
 
         RagSearchPipeline.PreparedQuery prepared;
         RagSearchPipeline.SearchResult result;
         try {
-            prepared = pipeline.prepare(content, mode.rewrite());
-            result = pipeline.search(prepared, mode, strategy, collection);
+            prepared = pipeline.prepare(content, setup.mode().rewrite());
+            result = pipeline.search(prepared, setup.mode(), setup.strategy(),
+                    setup.collection());
         } catch (RuntimeException e) {
             emit(emitter, "rag_error", Map.of("message",
                     "RAG-поиск не удался: " + message(e)));
             return null;
         }
 
-        Map<String, Object> ragPayload = payload(prepared, result, mode, strategy, collection);
+        Map<String, Object> ragPayload = payload(prepared, result, setup.mode(),
+                setup.strategy(), setup.collection(), false);
         emit(emitter, "rag_context", ragPayload);
         String prompt = new RagPromptBuilder().withCitations(result.context());
-        return new RagRun(prompt, result.context(), ragPayload);
+        return new RagRun(prompt, result.context(), ragPayload, false, null);
+    }
+
+    /**
+     * RAG-ход режима диалога: восстановление вопроса из истории, основной
+     * поиск по восстановленному вопросу и сверка с исходной фразой.
+     *
+     * <p>Сначала отправляется {@code rag_context} (с флагом {@code memoryOnly}),
+     * затем {@code rag_restore}. Второй поиск выполняется только когда вопрос
+     * изменился; при полном вопросе сверки нет. Промпт отвечает по
+     * восстановленному вопросу; для явного вопроса о памяти берётся вариант с
+     * блоком «Память задачи».</p>
+     *
+     * @return промпт, найденные чанки, payload и требование ответа из памяти
+     *         или {@code null}, если отправлен {@code rag_error}
+     */
+    private RagRun dialogueBlock(SseEmitter emitter, AgentSession session, String content,
+                                 String ragMode, String ragStrategy) {
+        RagConfig config = rag.config();
+        RagSearchPipeline pipeline = rag.pipeline();
+        if (pipeline == null) {
+            String reason = config == null ? null : config.disabledReason();
+            emit(emitter, "rag_error", Map.of("message", "RAG-поиск недоступен"
+                    + (reason == null || reason.isBlank() ? "" : ": " + reason)));
+            return null;
+        }
+        SearchSetup setup = searchSetup(emitter, ragMode, ragStrategy, config);
+        if (setup == null) {
+            return null;
+        }
+        String memoryBlock = memory.block(session.id());
+        boolean memoryPresent = memoryBlock != null && !memoryBlock.isBlank();
+
+        DialogueQuestionRestorer.Restored restored;
+        RagSearchPipeline.PreparedQuery prepared;
+        RagSearchPipeline.SearchResult result;
+        RagSearchPipeline.SearchResult rawResult = null;
+        try {
+            // На первом сообщении истории нет: restorer сам не вызывает модель.
+            restored = restorer.restore(session.messages(), memoryBlock, content);
+            prepared = pipeline.prepareExact(restored.question());
+            result = pipeline.search(prepared, setup.mode(), setup.strategy(),
+                    setup.collection());
+            if (restored.changed()) {
+                rawResult = pipeline.search(pipeline.prepareExact(content), setup.mode(),
+                        setup.strategy(), setup.collection());
+            }
+        } catch (RuntimeException e) {
+            emit(emitter, "rag_error", Map.of("message",
+                    "RAG-поиск не удался: " + message(e)));
+            return null;
+        }
+
+        boolean memoryQuestion = TaskMemoryQuestion.triggersAnswer(content);
+        boolean memoryOnly = result.context().isEmpty() && memoryQuestion && memoryPresent;
+        Map<String, Object> ragPayload = payload(prepared, result, setup.mode(),
+                setup.strategy(), setup.collection(), memoryOnly);
+        emit(emitter, "rag_context", ragPayload);
+        emit(emitter, "rag_restore", restorePayload(content, restored, rawResult, result));
+
+        boolean memoryAnswerRequired = memoryQuestion && memoryPresent;
+        RagPromptBuilder prompts = new RagPromptBuilder();
+        String prompt = memoryQuestion
+                ? prompts.withCitationsAndTaskMemory(result.context(), restored.question(),
+                        memoryPresent)
+                : prompts.withCitations(result.context(), restored.question());
+        return new RagRun(prompt, result.context(), ragPayload, memoryAnswerRequired,
+                restored.question());
     }
 
     /**
      * Промпт RAG-хода, полные чанки для сверки цитат и payload трассы.
      *
-     * @param prompt  системный промпт с фрагментами
-     * @param context найденные чанки; пустой список — отказ по порогу
-     * @param payload данные уже отправленного {@code rag_context}
+     * @param prompt               системный промпт с фрагментами
+     * @param context              найденные чанки; пустой список — отказ по порогу
+     *                             или ответ из памяти задачи
+     * @param payload              данные уже отправленного {@code rag_context}
+     * @param memoryAnswerRequired требуется ли ответ из памяти задачи
+     * @param restoredQuestion     восстановленный вопрос для ответа модели;
+     *                             {@code null} в обычном RAG-режиме
      */
     private record RagRun(String prompt, List<ScoredChunk> context,
-                          Map<String, Object> payload) {
+                          Map<String, Object> payload, boolean memoryAnswerRequired,
+                          String restoredQuestion) {
     }
 
     /** Отправляет очищенный ответ как {@code final}. */
@@ -178,11 +305,15 @@ public class ChatController {
         send(emitter, new AgentEvent.TurnFinished(content == null ? "" : content));
     }
 
-    /** Payload {@code rag_context}: трассировка, источники и кандидаты без текстов. */
+    /**
+     * Payload {@code rag_context}: трассировка, источники и кандидаты без текстов.
+     *
+     * @param memoryOnly контекст пуст и ответ идёт из памяти задачи
+     */
     private static Map<String, Object> payload(RagSearchPipeline.PreparedQuery prepared,
                                                RagSearchPipeline.SearchResult result,
                                                SearchMode mode, String strategy,
-                                               String collection) {
+                                               String collection, boolean memoryOnly) {
         RagSearchPipeline.SearchStats stats = result.stats();
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("mode", mode.id());
@@ -237,7 +368,51 @@ public class ChatController {
             candidates.add(item);
         }
         payload.put("candidates", candidates);
+        payload.put("memoryOnly", memoryOnly);
         return payload;
+    }
+
+    /**
+     * Payload {@code rag_restore}: исходная и восстановленная фразы, признак
+     * изменения и сравнительные top-5 выдач.
+     *
+     * <p>Второй поиск выполняется только при {@code changed}, поэтому без
+     * изменения вопроса {@code rawTop} пуст; {@code restoredTop} — top-5
+     * основного поиска, он есть всегда.</p>
+     */
+    private static Map<String, Object> restorePayload(
+            String original, DialogueQuestionRestorer.Restored restored,
+            RagSearchPipeline.SearchResult rawResult,
+            RagSearchPipeline.SearchResult restoredResult) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("original", original);
+        payload.put("restored", restored.question());
+        payload.put("changed", restored.changed());
+        payload.put("error", restored.error());
+        payload.put("rawTop", comparisonTop(rawResult));
+        payload.put("restoredTop", comparisonTop(restoredResult));
+        return payload;
+    }
+
+    /** Top-5 выдачи для сверки: чанк, документ, раздел и позиция. */
+    private static List<Map<String, Object>> comparisonTop(
+            RagSearchPipeline.SearchResult result) {
+        if (result == null) {
+            return List.of();
+        }
+        List<Map<String, Object>> top = new ArrayList<>(COMPARISON_TOP);
+        for (RagSearchPipeline.SearchCandidate candidate : result.candidates()) {
+            if (top.size() >= COMPARISON_TOP) {
+                break;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("chunkId", candidate.chunkId());
+            item.put("source", candidate.source());
+            item.put("section", candidate.section());
+            item.put("rank", candidate.rank());
+            top.add(item);
+        }
+        return top;
     }
 
     private void emit(SseEmitter emitter, String name, Object payload) {

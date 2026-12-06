@@ -112,6 +112,25 @@ public final class RagSearchPipeline {
     }
 
     /**
+     * Готовит уже полный вопрос без переформулировки: эмбеддинг считается ровно
+     * один раз, вектор и лексика идут по одной и той же строке, модель не
+     * вызывается.
+     *
+     * <p>Используется в режиме диалога, где вопрос восстановлен из истории
+     * заранее и не должен меняться переформулировщиком Дня 23.</p>
+     *
+     * @param question полный (восстановленный) вопрос
+     * @return подготовленный запрос с {@code original == query == question}
+     */
+    public PreparedQuery prepareExact(String question) {
+        if (question == null || question.isBlank()) {
+            throw new IllegalArgumentException("Вопрос обязателен");
+        }
+        float[] vector = rag.embed(question);
+        return new PreparedQuery(question, question, vector, false, null);
+    }
+
+    /**
      * Выполняет поиск по подготовленному запросу.
      *
      * <p>Векторный поиск идёт по {@code prepared.query()}, лексический — по

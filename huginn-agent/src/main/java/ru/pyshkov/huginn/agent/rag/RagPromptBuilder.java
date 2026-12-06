@@ -28,6 +28,10 @@ public final class RagPromptBuilder {
     public static final String THRESHOLD_REFUSAL =
             "Не знаю. Уточните вопрос: в локальной базе нет достаточно релевантных фрагментов.";
 
+    /** Префикс строки восстановленного из истории вопроса. */
+    public static final String RESTORED_QUESTION_PREFIX =
+            "Вопрос (восстановлен из истории): ";
+
     private static final String CONTEXT_INSTRUCTION = String.join("\n",
             "Ты — ассистент, который отвечает только по предоставленным фрагментам.",
             "Правила:",
@@ -79,6 +83,59 @@ public final class RagPromptBuilder {
             "   [1] «<дословный фрагмент>»",
             "11. Если прямого ответа во фрагментах нет, верни ровно: «%s» "
                     + "без источников и цитат.");
+
+    /**
+     * Инструкция для ответа по фрагментам и блоку «Память задачи».
+     * {@code %s} — фраза отказа, которую модель должна вернуть дословно.
+     */
+    private static final String TASK_MEMORY_RULES = String.join("\n",
+            "Ты — ассистент, который отвечает только по предоставленным фрагментам и блоку",
+            "«Память задачи» из системного контекста.",
+            "Правила:",
+            "1. Используй только фрагменты ниже и блок «Память задачи»; внешние знания",
+            "   и догадки запрещены.",
+            "2. Ответь 1–3 предложениями.",
+            "3. Верни три части строго в таком порядке:",
+            "   1) текст ответа;",
+            "   2) строку «Источники:» и для каждого использованного фрагмента строку вида",
+            "      [N] <source> · <section> · <chunk_id>, а для каждого использованного",
+            "      значения памяти — строку вида [M] память задачи · <ключ>;",
+            "   3) строку «Цитаты:» и 1–3 строки вида [N] «дословный фрагмент».",
+            "4. Цитаты обязательны только для утверждений из фрагментов; для утверждений",
+            "   из памяти задачи цитаты не нужны.",
+            "5. Если все утверждения ответа взяты из памяти задачи, блок «Цитаты:»",
+            "   не возвращай.",
+            "6. Если ответа нет ни во фрагментах, ни в памяти задачи, верни ровно: «%s»",
+            "   без источников и цитат.",
+            "7. [N] — номер фрагмента; score не упоминай.",
+            "8. Вводная часть сообщения — цель, ограничения, пометки «Уточнили…» — не",
+            "   является вопросом; не требуй её подтверждения из фрагментов; отвечай",
+            "   только на сам вопрос.",
+            "9. Если фрагменты содержат ответ частично, ответь той частью, которая подтверждена,",
+            "   и укажи источники; отказ — только когда ответа нет совсем.",
+            "10. Пример структуры (значения условные):",
+            "   Ответ: <одно-три предложения ответа>",
+            "   Источники:",
+            "   [1] <source> · <section> · <chunk_id>",
+            "   [M] память задачи · <ключ>",
+            "   Цитаты:",
+            "   [1] «<дословный фрагмент>»");
+
+    private static final String NO_FRAGMENTS = "\n\nФрагменты не переданы.";
+
+    private static final String MEMORY_WITHOUT_FRAGMENTS = "\n\nФрагменты не переданы: "
+            + "ответь по блоку «Память задачи»; отказывайся только если в нём нет ответа.";
+
+    /**
+     * Дополнительные правила режима диалога. Только для перегрузок с
+     * восстановленным вопросом; старый {@link #withCitations(List)} их не получает.
+     */
+    private static final String DIALOGUE_ADDITIONS = "\n"
+            + "Дополнительно в режиме диалога:\n"
+            + "- Вводная часть сообщения — цель, ограничения, пометки «Уточнили…» — не является\n"
+            + "  вопросом; не требуй её подтверждения из фрагментов; отвечай только на сам вопрос.\n"
+            + "- Если фрагменты содержат ответ частично, ответь той частью, которая подтверждена,\n"
+            + "  и укажи источники; отказ — только когда ответа нет совсем.";
 
     private final int maxContextChars;
 
@@ -157,10 +214,106 @@ public final class RagPromptBuilder {
      */
     public String withCitations(List<ScoredChunk> chunks) {
         if (chunks == null || chunks.isEmpty()) {
-            return citationsInstruction(THRESHOLD_REFUSAL) + "\n\nФрагменты не переданы.";
+            return citationsInstruction(THRESHOLD_REFUSAL) + NO_FRAGMENTS;
         }
         String instruction = citationsInstruction(CITATIONS_REFUSAL);
         StringBuilder prompt = new StringBuilder(instruction).append(CONTEXT_HEADER);
+        int included = appendFragments(prompt, chunks);
+        return included == 0
+                ? citationsInstruction(THRESHOLD_REFUSAL) + NO_FRAGMENTS
+                : prompt.toString();
+    }
+
+    /**
+     * Собирает промпт с обязательными источниками и цитатами с восстановленным
+     * из истории вопросом в начале.
+     *
+     * <p>Строка {@value #RESTORED_QUESTION_PREFIX} добавляется перед инструкцией,
+     * а к правилам добавляются диалоговые: вводная часть сообщения (цель,
+     * ограничения, «Уточнили…») не требует подтверждения из фрагментов, а
+     * частично подтверждённый ответ не заменяется отказом. Если восстановленный
+     * вопрос пуст, вывод совпадает с {@link #withCitations(List)}. Лимит
+     * {@link #maxContextChars()} соблюдается: при переполнении сокращаются вопрос
+     * и тексты фрагментов, инструкция не обрезается.</p>
+     *
+     * @param chunks            результаты поиска в порядке релевантности
+     * @param restoredQuestion  восстановленный из истории вопрос или {@code null}
+     * @return детерминированный промпт
+     */
+    public String withCitations(List<ScoredChunk> chunks, String restoredQuestion) {
+        String question = restoredQuestion == null ? "" : restoredQuestion.strip();
+        if (question.isEmpty()) {
+            return withCitations(chunks);
+        }
+        boolean empty = chunks == null || chunks.isEmpty();
+        String instruction = citationsInstruction(
+                empty ? THRESHOLD_REFUSAL : CITATIONS_REFUSAL) + DIALOGUE_ADDITIONS;
+        String thresholdInstruction = citationsInstruction(THRESHOLD_REFUSAL)
+                + DIALOGUE_ADDITIONS;
+        int reserved = Math.max(instruction.length() + CONTEXT_HEADER.length(),
+                thresholdInstruction.length() + NO_FRAGMENTS.length());
+        String prefix = restoredPrefix(question, reserved);
+        if (empty) {
+            return prefix + instruction + NO_FRAGMENTS;
+        }
+        StringBuilder prompt = new StringBuilder(prefix).append(instruction).append(CONTEXT_HEADER);
+        int included = appendFragments(prompt, chunks);
+        return included == 0
+                ? prefix + thresholdInstruction + NO_FRAGMENTS
+                : prompt.toString();
+    }
+
+    /**
+     * Собирает промпт для ответа по фрагментам и блоку «Память задачи».
+     *
+     * <p>Источники фрагментов нумеруются как {@code [N]}, источники памяти —
+     * как {@code [M] память задачи · <ключ>}. Цитаты обязательны только для
+     * утверждений из фрагментов. Если фрагментов нет, но память есть, промпт
+     * просит отвечать по блоку памяти и не содержит отказа по порогу; если нет
+     * ни фрагментов, ни памяти, возвращается прежний детерминированный отказ.</p>
+     *
+     * @param chunks        результаты поиска в порядке релевантности
+     * @param question      восстановленный вопрос для строки в начале промпта
+     * @param memoryPresent есть ли в системном контексте непустой блок «Память задачи»
+     * @return детерминированный промпт не длиннее {@link #maxContextChars()}
+     */
+    public String withCitationsAndTaskMemory(List<ScoredChunk> chunks, String question,
+                                             boolean memoryPresent) {
+        boolean empty = chunks == null || chunks.isEmpty();
+        if (empty && !memoryPresent) {
+            return citationsInstruction(THRESHOLD_REFUSAL) + NO_FRAGMENTS;
+        }
+        String instruction = TASK_MEMORY_RULES.formatted(CITATIONS_REFUSAL);
+        int reserved = Math.max(instruction.length() + CONTEXT_HEADER.length(),
+                instruction.length() + MEMORY_WITHOUT_FRAGMENTS.length());
+        String prefix = restoredPrefix(question, reserved);
+        if (empty) {
+            return prefix + instruction + MEMORY_WITHOUT_FRAGMENTS;
+        }
+        StringBuilder prompt = new StringBuilder(prefix).append(instruction).append(CONTEXT_HEADER);
+        int included = appendFragments(prompt, chunks);
+        return included == 0
+                ? prefix + instruction + MEMORY_WITHOUT_FRAGMENTS
+                : prompt.toString();
+    }
+
+    /** Строка восстановленного вопроса с учётом лимита; пустая строка без вопроса. */
+    private String restoredPrefix(String restoredQuestion, int reserved) {
+        String question = restoredQuestion == null ? "" : restoredQuestion.strip();
+        if (question.isEmpty()) {
+            return "";
+        }
+        int room = maxContextChars - reserved - RESTORED_QUESTION_PREFIX.length() - 3;
+        String text = question;
+        if (room > 0 && text.length() > room) {
+            text = room == 1 ? ELLIPSIS : text.substring(0, room - 1) + ELLIPSIS;
+        } else if (room <= 0) {
+            text = ELLIPSIS;
+        }
+        return RESTORED_QUESTION_PREFIX + text + "\n\n";
+    }
+
+    private int appendFragments(StringBuilder prompt, List<ScoredChunk> chunks) {
         int included = 0;
         int number = 0;
         for (ScoredChunk chunk : chunks) {
@@ -184,9 +337,7 @@ public final class RagPromptBuilder {
             prompt.append(prefix).append(text).append(BLOCK_SUFFIX);
             included++;
         }
-        return included == 0
-                ? citationsInstruction(THRESHOLD_REFUSAL) + "\n\nФрагменты не переданы."
-                : prompt.toString();
+        return included;
     }
 
     private static String citationsInstruction(String refusal) {

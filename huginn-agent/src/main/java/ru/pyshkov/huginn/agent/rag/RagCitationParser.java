@@ -20,6 +20,10 @@ public final class RagCitationParser {
 
     private static final Pattern MARKER = Pattern.compile("^\\s*([-*])?\\s*(.+?)\\s*$");
     private static final Pattern ITEM = Pattern.compile("^\\s*[-*]?\\s*\\[(\\d+)]\\s*(.*)$");
+    /** Строка источника/цитаты памяти задачи: {@code [M] ...}. */
+    private static final Pattern MEMORY_ITEM = Pattern.compile(
+            "^\\s*[-*]?\\s*\\[M]\\s*(.*)$", Pattern.CASE_INSENSITIVE);
+    private static final String MEMORY_SOURCE = "память задачи";
     private static final Pattern ANSWER_PREFIX = Pattern.compile("(?iu)^\\s*ответ\\s*:\\s*");
     private static final Pattern REFUSAL = Pattern.compile("(?isu)^\\s*не\\s+знаю.*");
     private static final Pattern SEPARATOR = Pattern.compile("\\s*[·|—]\\s*");
@@ -82,8 +86,19 @@ public final class RagCitationParser {
 
     private static List<ParsedSource> parseSources(List<String> lines, StringBuilder errors) {
         List<ParsedSource> parsed = new ArrayList<>();
+        int memoryIndex = 0;
         for (String line : lines) {
             if (line == null || line.isBlank()) {
+                continue;
+            }
+            Matcher memory = MEMORY_ITEM.matcher(line);
+            if (memory.matches()) {
+                ParsedSource source = memorySource(memory.group(1).strip(), line, errors,
+                        -1 - memoryIndex);
+                if (source != null) {
+                    memoryIndex++;
+                    parsed.add(source);
+                }
                 continue;
             }
             Matcher matcher = ITEM.matcher(line);
@@ -100,9 +115,26 @@ public final class RagCitationParser {
             String source = field(fields, 0);
             String section = field(fields, 1);
             String chunkId = field(fields, 2);
-            parsed.add(new ParsedSource(index, source, section, chunkId, line.strip()));
+            parsed.add(new ParsedSource(index, source, section, chunkId, line.strip(), false));
         }
         return parsed;
+    }
+
+    /**
+     * Источник памяти задачи: {@code [M] память задачи · <ключ>}. В разобранном
+     * источнике синтетический отрицательный индекс уникален и не пересекается с
+     * номерами фрагментов {@code [N]}.
+     */
+    private static ParsedSource memorySource(String rest, String line, StringBuilder errors,
+                                             int index) {
+        String[] fields = rest.isEmpty() ? new String[0] : SEPARATOR.split(rest, -1);
+        String key = field(fields, 1);
+        if (key.isEmpty()) {
+            appendError(errors, "не разобран источник памяти: " + line.strip());
+            return null;
+        }
+        String source = firstNonBlank(field(fields, 0), MEMORY_SOURCE);
+        return new ParsedSource(index, source, key, "", line.strip(), true);
     }
 
     private static List<ParsedQuote> parseQuotes(List<String> lines, StringBuilder errors) {
@@ -110,6 +142,13 @@ public final class RagCitationParser {
         int number = 0;
         for (String line : lines) {
             if (line == null || line.isBlank()) {
+                continue;
+            }
+            Matcher memory = MEMORY_ITEM.matcher(line);
+            if (memory.matches()) {
+                // Цитата со ссылкой на [M] не подтверждает утверждение из
+                // фрагментов: пропускаем её и фиксируем причину.
+                appendError(errors, "цитата на память задачи пропущена: " + line.strip());
                 continue;
             }
             Matcher matcher = ITEM.matcher(line);
@@ -161,6 +200,11 @@ public final class RagCitationParser {
             return "";
         }
         return fields[index].strip();
+    }
+
+    private static String firstNonBlank(String preferred, String fallback) {
+        return preferred == null || preferred.isBlank()
+                ? (fallback == null ? "" : fallback) : preferred;
     }
 
     private static void appendError(StringBuilder errors, String message) {
@@ -224,14 +268,16 @@ public final class RagCitationParser {
     /**
      * Строка блока источников.
      *
-     * @param index    номер {@code [N]}
+     * @param index    номер {@code [N]}; для памяти задачи — синтетический
+     *                 уникальный отрицательный индекс
      * @param source   источник
-     * @param section  раздел
+     * @param section  раздел или ключ памяти задачи
      * @param chunkId  идентификатор чанка
      * @param raw      исходная строка
+     * @param memory   источник прочитан из памяти задачи ({@code [M]})
      */
     public record ParsedSource(int index, String source, String section,
-                               String chunkId, String raw) {
+                               String chunkId, String raw, boolean memory) {
 
         public ParsedSource {
             source = source == null ? "" : source;

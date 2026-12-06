@@ -14,6 +14,11 @@ public final class RagPromptBuilderSelfTest {
         emptyChunksKeepInstruction();
         deterministic();
         rejectsTooSmallLimit();
+        restoredQuestionOverload();
+        restoredQuestionRespectsLimit();
+        taskMemoryWithoutFragments();
+        taskMemoryWithoutFragmentsAndWithoutMemory();
+        taskMemoryWithFragments();
         System.out.println("RagPromptBuilderSelfTest OK");
     }
 
@@ -107,6 +112,102 @@ public final class RagPromptBuilderSelfTest {
         } catch (IllegalArgumentException e) {
             require(e.getMessage().contains("Лимит"), "сообщение: " + e.getMessage());
         }
+    }
+
+    private static void restoredQuestionOverload() {
+        RagPromptBuilder builder = new RagPromptBuilder();
+        List<ScoredChunk> chunks = List.of(
+                new ScoredChunk("c1", "structural", "data/a.md", "A.md", "Раздел",
+                        "Текст ответа.", 0.5));
+        String prompt = builder.withCitations(chunks, "Как настроить Ollama?");
+        require(prompt.startsWith(RagPromptBuilder.RESTORED_QUESTION_PREFIX
+                        + "Как настроить Ollama?"),
+                "нет строки восстановленного вопроса: " + prompt.substring(0, 120));
+        require(prompt.contains("Текст ответа."), "потеряны фрагменты");
+        require(prompt.contains("[1]"), "потеряна нумерация фрагментов");
+        require(prompt.contains("Вводная часть сообщения"),
+                "нет правила про вводную часть в диалоге: " + prompt);
+        require(prompt.contains("ответь той частью, которая подтверждена"),
+                "нет правила про частичный ответ: " + prompt);
+
+        String single = builder.withCitations(chunks);
+        require(!single.contains(RagPromptBuilder.RESTORED_QUESTION_PREFIX),
+                "строка восстановления появилась без вопроса");
+        require(!single.contains("Вводная часть сообщения"),
+                "правило диалога попало в путь Дней 22–24");
+        require(builder.withCitations(chunks, null).equals(single),
+                "null-вопрос изменил промпт");
+        require(builder.withCitations(chunks, " ").equals(single),
+                "пустой вопрос изменил промпт");
+        String noFragments = builder.withCitations(List.of(), "Как настроить Ollama?");
+        require(noFragments.contains(RagPromptBuilder.RESTORED_QUESTION_PREFIX),
+                "строка восстановления потеряна при пустых фрагментах");
+        require(noFragments.contains("Вводная часть сообщения"),
+                "нет правил диалога при пустых фрагментах");
+    }
+
+    private static void restoredQuestionRespectsLimit() {
+        RagPromptBuilder builder = new RagPromptBuilder(2500);
+        List<ScoredChunk> chunks = List.of(
+                new ScoredChunk("c1", "structural", "data/a.md", "A.md", "Раздел",
+                        "Короткий текст.", 0.5));
+        String prompt = builder.withCitations(chunks, "а".repeat(5000));
+        require(prompt.length() <= builder.maxContextChars(),
+                "промпт длиннее лимита: " + prompt.length());
+        require(prompt.contains("…"), "нет многоточия при обрезке вопроса");
+        require(builder.withCitations(chunks, "а".repeat(5000)).equals(
+                        builder.withCitations(chunks, "а".repeat(5000))),
+                "промпт не детерминирован");
+    }
+
+    private static void taskMemoryWithoutFragments() {
+        RagPromptBuilder builder = new RagPromptBuilder();
+        String prompt = builder.withCitationsAndTaskMemory(
+                List.of(), "Какова цель похода?", true);
+        require(!prompt.contains(RagPromptBuilder.THRESHOLD_REFUSAL),
+                "остался отказ по порогу: " + prompt);
+        require(prompt.contains("Память задачи"), "нет блока памяти в правилах");
+        require(prompt.contains("[M] память задачи"), "нет формата memory-источников");
+        require(prompt.contains(RagPromptBuilder.CITATIONS_REFUSAL),
+                "нет фразы отказа");
+        require(prompt.contains(RagPromptBuilder.RESTORED_QUESTION_PREFIX
+                        + "Какова цель похода?"),
+                "нет строки восстановленного вопроса");
+        require(prompt.contains("Фрагменты не переданы"), "нет пометки об отсутствии фрагментов");
+    }
+
+    private static void taskMemoryWithoutFragmentsAndWithoutMemory() {
+        RagPromptBuilder builder = new RagPromptBuilder();
+        String prompt = builder.withCitationsAndTaskMemory(
+                List.of(), "Какова цель похода?", false);
+        require(prompt.equals(builder.withCitations(List.of())),
+                "отказ изменился без фрагментов и памяти: " + prompt);
+        require(prompt.contains(RagPromptBuilder.THRESHOLD_REFUSAL),
+                "нет прежнего отказа по порогу");
+        require(!prompt.contains("[M] память задачи"), "появился формат памяти без памяти");
+    }
+
+    private static void taskMemoryWithFragments() {
+        RagPromptBuilder builder = new RagPromptBuilder();
+        String prompt = builder.withCitationsAndTaskMemory(List.of(
+                        new ScoredChunk("c1", "structural", "data/a.md", "A.md", "Раздел",
+                                "Текст фрагмента.", 0.5)),
+                "Что уже уточнено?", true);
+        require(prompt.contains("Текст фрагмента."), "потерян текст фрагмента");
+        require(prompt.contains("[1]"), "потеряна нумерация фрагментов");
+        require(prompt.contains("[M] память задачи · <ключ>"),
+                "нет формата памяти: " + prompt);
+        require(prompt.contains("Цитаты обязательны только"),
+                "нет правила про цитаты только для фрагментов");
+        require(prompt.contains("Вводная часть сообщения"),
+                "нет правила про вводную часть: " + prompt);
+        require(prompt.contains("ответь той частью, которая подтверждена"),
+                "нет правила про частичный ответ: " + prompt);
+        require(prompt.contains(RagPromptBuilder.RESTORED_QUESTION_PREFIX
+                        + "Что уже уточнено?"),
+                "нет строки восстановленного вопроса");
+        require(!prompt.contains(RagPromptBuilder.THRESHOLD_REFUSAL),
+                "в промпте с фрагментами остался отказ по порогу");
     }
 
     private static void require(boolean condition, String message) {

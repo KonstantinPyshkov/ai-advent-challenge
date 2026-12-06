@@ -6,6 +6,7 @@ import ru.pyshkov.huginn.agent.rag.RagPromptBuilder;
 import ru.pyshkov.huginn.agent.rag.RagQuote;
 import ru.pyshkov.huginn.agent.rag.RagTurnResult;
 import ru.pyshkov.huginn.agent.rag.ScoredChunk;
+import ru.pyshkov.huginn.agent.rag.TaskMemoryAnswer;
 import ru.pyshkov.huginn.core.AgentEvent;
 import ru.pyshkov.huginn.core.AgentMessage;
 import ru.pyshkov.huginn.core.AgentRuntime;
@@ -31,6 +32,12 @@ public final class AgentService {
     private static final String QUOTE_REPAIR_INSTRUCTION = "Верни только блок «Цитаты:» — "
             + "1–3 дословные цитаты из переданных фрагментов, подтверждающие этот ответ; "
             + "без ответа и без блока источников.";
+
+    /** Один повтор при отказе модели, хотя фрагменты непусты. */
+    private static final String REFUSAL_RETRY_INSTRUCTION = "Повтор: фрагменты относятся "
+            + "к вопросу. Ответь по найденным фрагментам, даже если ответ подтверждается "
+            + "частично. Укажи источники и цитаты. Не возвращай отказ, если хотя бы один "
+            + "фрагмент относится к вопросу.";
 
     private final ConversationStore store;
     private final AgentRuntime runtime;
@@ -82,7 +89,7 @@ public final class AgentService {
         profiles.observe(content);
         FactsService.FactsUpdate extracted = facts.update(session, content, events);
         session = extracted.session();
-        if ("memory".equals(session.strategy())) {
+        if (memoryStrategy(session.strategy())) {
             memory.applyExtracted(session.id(), extracted.extracted(),
                     extracted.recordedAt(), events);
         }
@@ -113,28 +120,114 @@ public final class AgentService {
      */
     public RagTurnResult sendRag(String sessionId, String content, String ragPrompt,
                                  List<ScoredChunk> chunks, Consumer<AgentEvent> events) {
+        return sendRag(sessionId, content, content, ragPrompt, chunks, false, events);
+    }
+
+    /**
+     * Выполняет RAG-ход и при необходимости заменяет ответ запасным
+     * детерминированным ответом из памяти задачи.
+     *
+     * <p>Если {@code memoryAnswerRequired=true}, а модель не вернула memory-only
+     * источники, ответ заменяется текстом и memory-источниками из
+     * {@link TaskMemoryAnswer}, причина дописывается в {@code parseError}.
+     * Quote-only repair и замена отказом не выполняются, только если все
+     * источники ответа — memory (непустой список): пустой список идёт прежним
+     * путём.</p>
+     *
+     * <p>Если модель отказалась, хотя фрагменты непусты, выполняется ровно один
+     * повтор на исходной сессии; события повтора не отправляются, при повторном
+     * отказе или исключении остаётся первый отказ и причина в
+     * {@code parseError}.</p>
+     *
+     * @param sessionId            идентификатор сессии
+     * @param content              вопрос пользователя
+     * @param ragPrompt            системный промпт с фрагментами
+     * @param chunks               полные найденные чанки для сверки
+     * @param memoryAnswerRequired требуется ответ из памяти задачи
+     * @param events               приёмник событий
+     * @return результат хода и evidence
+     */
+    public RagTurnResult sendRag(String sessionId, String content, String ragPrompt,
+                                 List<ScoredChunk> chunks, boolean memoryAnswerRequired,
+                                 Consumer<AgentEvent> events) {
+        return sendRag(sessionId, content, content, ragPrompt, chunks,
+                memoryAnswerRequired, events);
+    }
+
+    /**
+     * Выполняет RAG-ход, передавая модели отдельный текст вопроса.
+     *
+     * <p>В {@code runtime.run} уходит {@code answerContent} (восстановленный из
+     * истории вопрос), а факты, память и заголовок сессии строятся по исходному
+     * {@code content}. В сохранённой истории последнее user-сообщение заменяется
+     * на исходный {@code content}: пользователь видит свою реплику, а ассистент
+     * отвечал на восстановленный вопрос. Если {@code answerContent} пуст или
+     * равен {@code content}, поведение прежнее.</p>
+     *
+     * @param sessionId            идентификатор сессии
+     * @param content              исходная реплика пользователя (идёт в историю и факты)
+     * @param answerContent        текст вопроса для модели (восстановленный вопрос)
+     * @param ragPrompt            системный промпт с фрагментами
+     * @param chunks               полные найденные чанки для сверки
+     * @param memoryAnswerRequired требуется ответ из памяти задачи
+     * @param events               приёмник событий
+     * @return результат хода и evidence
+     */
+    public RagTurnResult sendRag(String sessionId, String content, String answerContent,
+                                 String ragPrompt, List<ScoredChunk> chunks,
+                                 boolean memoryAnswerRequired, Consumer<AgentEvent> events) {
         AgentSession session = requireSession(sessionId);
         session = withTitle(session, content);
         profiles.observe(content);
         FactsService.FactsUpdate extracted = facts.update(session, content, events);
         session = extracted.session();
-        if ("memory".equals(session.strategy())) {
+        if (memoryStrategy(session.strategy())) {
             memory.applyExtracted(session.id(), extracted.extracted(),
                     extracted.recordedAt(), events);
         }
-        AgentTurnResult result = runtime.run(session, content, ragPrompt, events, true);
+        String question = answerContent == null || answerContent.isBlank()
+                ? content : answerContent;
+        AgentTurnResult result = withUserContent(
+                runtime.run(session, question, ragPrompt, events, true), content);
         String raw = lastAssistantContent(result);
         RagAnswerProcessor processor = new RagAnswerProcessor();
         RagAnswer answer = processor.process(raw, chunks);
 
-        if (!answer.refusal() && !answer.quotesPresent()) {
+        if (answer.refusal() && chunks != null && !chunks.isEmpty()) {
+            // Один повтор на исходной сессии: модель иногда отказывается, хотя
+            // контекст непуст. События повтора не эмитятся, при неудаче
+            // остаётся первый отказ и причина в parseError.
+            String retryError = null;
+            try {
+                AgentTurnResult retryResult = withUserContent(runtime.run(session, question,
+                        refusalRetryPrompt(ragPrompt), event -> {
+                        }, true), content);
+                String retryRaw = lastAssistantContent(retryResult);
+                RagAnswer retried = processor.process(retryRaw, chunks);
+                if (!retried.refusal()) {
+                    result = retryResult;
+                    raw = retryRaw;
+                    answer = retried;
+                } else {
+                    retryError = mergeParseErrors(
+                            "Повтор при отказе снова дал отказ.", retried.parseError());
+                }
+            } catch (RuntimeException e) {
+                retryError = "Повтор при отказе завершился ошибкой: " + message(e);
+            }
+            if (retryError != null) {
+                answer = withParseNote(answer, retryError);
+            }
+        }
+
+        if (!answer.refusal() && !answer.quotesPresent() && !answer.memoryOnlySources()) {
             RagAnswer repairAnswer = null;
             String repairError = null;
             try {
                 // Quote-only repair идёт на исходной сессии (до первого ответа)
                 // и без SSE: события первого ответа уже ушли, финальный clean
                 // отдаст контроллер.
-                AgentTurnResult repairResult = runtime.run(session, content,
+                AgentTurnResult repairResult = runtime.run(session, question,
                         quoteRepairPrompt(ragPrompt, answer.answer()), event -> {
                         }, true);
                 repairAnswer = processor.process(lastAssistantContent(repairResult), chunks);
@@ -161,6 +254,17 @@ public final class AgentService {
             }
         }
 
+        if (memoryAnswerRequired && !answer.memoryOnlySources()) {
+            TaskMemoryAnswer.Answer fallback = taskMemoryAnswer(session.id());
+            if (fallback != null && !fallback.text().isBlank()) {
+                String note = "Ответ заменён запасным ответом из памяти задачи: "
+                        + "модель не вернула источники памяти.";
+                answer = new RagAnswer(fallback.text(), false, "", fallback.sources(),
+                        List.of(), 0, 0, !fallback.sources().isEmpty(), false,
+                        mergeParseErrors(answer.parseError(), note));
+            }
+        }
+
         AgentSession updated = replaceLastAssistant(result.session(), raw, answer.answer());
         updated = summaries.update(updated, events);
         store.save(updated);
@@ -173,6 +277,13 @@ public final class AgentService {
         String previous = answer == null || answer.isBlank() ? "—" : answer;
         String instruction = "Ты уже дал ответ: " + previous + ". " + QUOTE_REPAIR_INSTRUCTION;
         return base.isBlank() ? instruction : base + "\n\n" + instruction;
+    }
+
+    private static String refusalRetryPrompt(String ragPrompt) {
+        String base = ragPrompt == null ? "" : ragPrompt;
+        return base.isBlank()
+                ? REFUSAL_RETRY_INSTRUCTION
+                : base + "\n\n" + REFUSAL_RETRY_INSTRUCTION;
     }
 
     private static String mergeParseErrors(String first, String second) {
@@ -239,6 +350,42 @@ public final class AgentService {
                 RagAnswer.refusal(refusal, reason));
     }
 
+    /**
+     * Обновляет факты и память без ответа модели и без summary.
+     *
+     * <p>Используется на пути отказа RAG, когда контекст пуст: память должна
+     * получить извлечённые факты до сохранения детерминированного отказа.
+     * Модель-ответ не вызывается; применяется только извлечение фактов и
+     * {@code memory.applyExtracted} для стратегий {@code memory}/{@code dialogue}.</p>
+     *
+     * @param sessionId идентификатор сессии
+     * @param content   сообщение пользователя
+     * @return сохранённая сессия без новых сообщений
+     */
+    public AgentSession observe(String sessionId, String content) {
+        AgentSession session = requireSession(sessionId);
+        session = withTitle(session, content);
+        profiles.observe(content);
+        FactsService.FactsUpdate extracted = facts.update(session, content, event -> {
+        });
+        session = extracted.session();
+        if (memoryStrategy(session.strategy()) && memory != null) {
+            memory.applyExtracted(session.id(), extracted.extracted(),
+                    extracted.recordedAt(), event -> {
+                    });
+        }
+        store.save(session);
+        return session;
+    }
+
+    private static boolean memoryStrategy(String strategy) {
+        return "memory".equals(strategy) || "dialogue".equals(strategy);
+    }
+
+    private TaskMemoryAnswer.Answer taskMemoryAnswer(String sessionId) {
+        return memory == null ? null : new TaskMemoryAnswer(memory).build(sessionId);
+    }
+
     private AgentSession requireSession(String sessionId) {
         AgentSession session = store.find(sessionId)
                 .orElseThrow(() -> new IllegalArgumentException("Сессия не найдена: " + sessionId));
@@ -296,6 +443,38 @@ public final class AgentService {
                     Instant.now());
         }
         return session;
+    }
+
+    /**
+     * Возвращает исходную реплику в последнее user-сообщение результата.
+     *
+     * <p>Модель могла отвечать на восстановленный вопрос, но в историю и UI
+     * должна попасть реплика пользователя как он её написал.</p>
+     */
+    private static AgentTurnResult withUserContent(AgentTurnResult result, String content) {
+        AgentSession session = result.session();
+        String original = content == null ? "" : content;
+        List<AgentMessage> messages = new ArrayList<>(session.messages());
+        for (int index = messages.size() - 1; index >= 0; index--) {
+            AgentMessage message = messages.get(index);
+            if (message.role() != Role.USER) {
+                continue;
+            }
+            if (original.equals(message.content())) {
+                return result;
+            }
+            messages.set(index, new AgentMessage(
+                    message.id(), Role.USER, original, message.toolCalls(),
+                    message.toolCallId(), message.toolName(), message.usage(),
+                    message.createdAt()));
+            AgentSession updated = new AgentSession(
+                    session.id(), session.title(), session.mode(), session.modelId(),
+                    session.strategy(), messages, session.facts(), session.summary(),
+                    session.summaryThrough(), session.limits(), session.createdAt(),
+                    Instant.now());
+            return new AgentTurnResult(updated, result.content(), result.usage());
+        }
+        return result;
     }
 
     private static String titleFrom(String content) {

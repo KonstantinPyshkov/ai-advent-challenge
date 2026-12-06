@@ -36,6 +36,9 @@ public class SessionController {
     private static final DateTimeFormatter SESSION_TITLE =
             DateTimeFormatter.ofPattern("dd.MM.yyyy, HH:mm");
 
+    /** Стратегия режима диалога Дня 25. */
+    private static final String DIALOGUE_STRATEGY = "dialogue";
+
     private final ConversationStore store;
     private final AgentSettings settings;
     private final ModelPort model;
@@ -128,11 +131,21 @@ public class SessionController {
                 ? null : request.strategy().strip().toLowerCase();
         if (strategy != null && !strategy.equals("full") && !strategy.equals("summary")
                 && !strategy.equals("sliding") && !strategy.equals("facts")
-                && !strategy.equals("memory")) {
+                && !strategy.equals("memory") && !strategy.equals(DIALOGUE_STRATEGY)) {
             return ResponseEntity.badRequest().build();
         }
         return store.find(id)
                 .map(session -> {
+                    // Режим диалога включается только в начале чата и после
+                    // включения не выключается: иначе неполные вопросы остались
+                    // бы без истории и памяти задачи.
+                    if (DIALOGUE_STRATEGY.equals(strategy) && !session.messages().isEmpty()) {
+                        return ResponseEntity.badRequest().body(session);
+                    }
+                    if (DIALOGUE_STRATEGY.equals(session.strategy())
+                            && strategy != null && !DIALOGUE_STRATEGY.equals(strategy)) {
+                        return ResponseEntity.badRequest().body(session);
+                    }
                     String title = request.title() == null || request.title().isBlank()
                             ? session.title() : request.title().strip();
                     if (title.length() > 80) {

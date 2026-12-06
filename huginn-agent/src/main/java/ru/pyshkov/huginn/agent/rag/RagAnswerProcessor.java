@@ -56,6 +56,14 @@ public final class RagAnswerProcessor {
             Map<Integer, RagSource> sources = new LinkedHashMap<>();
             List<RagSource> sourceList = new ArrayList<>();
             for (RagCitationParser.ParsedSource parsedSource : parsed.sources()) {
+                if (parsedSource.memory()) {
+                    RagSource source = new RagSource(
+                            parsedSource.index(), "память задачи", parsedSource.section(),
+                            "", 0.0, RagSource.ORIGIN_MEMORY);
+                    sourceList.add(source);
+                    sources.putIfAbsent(source.index(), source);
+                    continue;
+                }
                 ScoredChunk chunk = chunkFor(parsedSource, chunks, byId);
                 RagSource source = new RagSource(
                         parsedSource.index(),

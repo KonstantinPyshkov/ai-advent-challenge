@@ -74,6 +74,9 @@ java -cp "$CP" ru.pyshkov.huginn.agent.rag.QueryRewriterSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.rag.RagSearchPipelineSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.rag.RagExactLoaderSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.rag.RagSearchComparisonSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.rag.DialogueQuestionRestorerSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.rag.TaskMemoryQuestionSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.rag.TaskMemoryAnswerSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.rag.RagCitationPromptSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.rag.RagCitationParserSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.rag.RagCitationVerifierSelfTest

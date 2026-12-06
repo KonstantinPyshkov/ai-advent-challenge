@@ -266,7 +266,7 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                         context.addAll(messages.subList(from, messages.size()));
                     }
                     case "sliding" -> context.addAll(recentMessages(messages, settings.windowSize()));
-                    case "memory" -> {
+                    case "memory", "dialogue" -> {
                         if (memory != null) {
                             String block = memory.block(session);
                             if (!block.isBlank()) {

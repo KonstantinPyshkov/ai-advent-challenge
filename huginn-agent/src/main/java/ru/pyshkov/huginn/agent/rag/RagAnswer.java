@@ -53,4 +53,19 @@ public record RagAnswer(String answer,
         return new RagAnswer(answer == null ? "" : answer, true, reason,
                 List.of(), List.of(), 0, 0, false, false, "");
     }
+
+    /**
+     * Все источники ответа прочитаны из памяти задачи.
+     *
+     * <p>Пустой список источников даёт {@code false}: правило не должно
+     * срабатывать вакуумно на ответе без источников.</p>
+     *
+     * @return {@code true}, если список непуст и каждый источник —
+     *         {@code origin="memory"}
+     */
+    public boolean memoryOnlySources() {
+        return !sources.isEmpty()
+                && sources.stream().allMatch(source ->
+                        RagSource.ORIGIN_MEMORY.equals(source.origin()));
+    }
 }

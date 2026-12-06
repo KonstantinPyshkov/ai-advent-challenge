@@ -12,6 +12,10 @@ public final class RagCitationParserSelfTest {
         brokenLinesAreSkipped();
         answerPrefixes();
         codeFencesRemoved();
+        memorySources();
+        mixedSources();
+        memoryQuoteIsSkipped();
+        brokenMemorySourceIsReported();
         System.out.println("RagCitationParserSelfTest OK");
     }
 
@@ -153,6 +157,72 @@ public final class RagCitationParserSelfTest {
         require("Ответ.\nint x = 1;\nПродолжение.".equals(java.answer()),
                 "```java/``` не убраны или потерян код: " + java.answer());
         require(java.answer().contains("int x = 1;"), "содержимое кода потеряно");
+    }
+
+    private static void memorySources() {
+        RagCitationParser.Parsed parsed = RagCitationParser.parse("""
+                Ответ по памяти.
+                Источники:
+                [M] память задачи · цель
+                - [M] память задачи · ограничение
+                """);
+        require(parsed.sources().size() == 2, "sources=" + parsed.sources().size());
+        RagCitationParser.ParsedSource first = parsed.sources().get(0);
+        require(first.memory(), "memory=false");
+        require(first.index() < 0, "memory index=" + first.index());
+        require("память задачи".equals(first.source()), "source=" + first.source());
+        require("цель".equals(first.section()), "section=" + first.section());
+        require(first.chunkId().isEmpty(), "chunkId=" + first.chunkId());
+        RagCitationParser.ParsedSource second = parsed.sources().get(1);
+        require(second.memory(), "второй memory=false");
+        require(second.index() < 0 && second.index() != first.index(),
+                "индексы памяти не уникальны: " + first.index() + "/" + second.index());
+        require("ограничение".equals(second.section()), "section=" + second.section());
+        require(parsed.error().isEmpty(), "error=" + parsed.error());
+    }
+
+    private static void mixedSources() {
+        RagCitationParser.Parsed parsed = RagCitationParser.parse("""
+                Ответ.
+                Источники:
+                [1] data/a.md · Глава 1 · c1
+                [M] память задачи · цель
+                Цитаты:
+                [1] «Москва основана в 1147 году»
+                """);
+        require(parsed.sources().size() == 2, "sources=" + parsed.sources().size());
+        require(!parsed.sources().get(0).memory(), "документный источник помечен памятью");
+        require(parsed.sources().get(0).index() == 1, "документный индекс изменён");
+        require(parsed.sources().get(1).memory(), "memory-источник не распознан");
+        require(parsed.sources().get(1).index() < 0, "memory-индекс не отрицательный");
+        require(parsed.quotes().size() == 1, "quotes=" + parsed.quotes().size());
+        require(parsed.error().isEmpty(), "error=" + parsed.error());
+    }
+
+    private static void memoryQuoteIsSkipped() {
+        RagCitationParser.Parsed parsed = RagCitationParser.parse("""
+                Ответ из памяти.
+                Источники:
+                [M] память задачи · цель
+                Цитаты:
+                [M] «Цель — собрать отчёт»
+                """);
+        require(parsed.quotes().isEmpty(), "memory-цитата попала в цитаты");
+        require(parsed.error().contains("цитата на память задачи пропущена"),
+                "error=" + parsed.error());
+        require(parsed.sources().size() == 1 && parsed.sources().get(0).memory(),
+                "memory-источник потерян");
+    }
+
+    private static void brokenMemorySourceIsReported() {
+        RagCitationParser.Parsed parsed = RagCitationParser.parse("""
+                Ответ.
+                Источники:
+                [M] память задачи
+                """);
+        require(parsed.sources().isEmpty(), "битый memory-источник принят");
+        require(parsed.error().contains("не разобран источник памяти"),
+                "error=" + parsed.error());
     }
 
     private static void require(boolean condition, String message) {

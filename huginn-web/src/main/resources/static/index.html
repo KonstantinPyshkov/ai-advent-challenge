@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Huginn</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563eb'/%3E%3Ctext x='32' y='43' font-family='Helvetica,Arial' font-size='30' font-weight='700' fill='white' text-anchor='middle'%3EH%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="/styles.css?v=day24">
+<link rel="stylesheet" href="/styles.css?v=day25">
 </head>
 <body>
 <div id="app">
@@ -77,8 +77,14 @@
   <aside id="right">
     <section class="panel" id="rag-panel">
       <div class="panel-head"><span class="panel-title">RAG</span></div>
+      <label class="rag-toggle-row dialogue-row" title="Восстановление вопроса, сверка поиска и память задачи. Включается до первого сообщения и не выключается">
+        <input id="dialogue-toggle" data-testid="dialogue-toggle" type="checkbox">
+        <span>Режим диалога (День 25)</span>
+      </label>
+      <div id="dialogue-lock-state" class="dialogue-lock-state muted" data-testid="dialogue-lock-state"></div>
+      <div id="dialogue-hint" class="dialogue-hint muted">Восстановление вопроса, сверка поиска и память задачи. Включается до первого сообщения и не выключается</div>
       <label class="rag-toggle-row" title="Ответ только по найденным фрагментам">
-        <input id="rag-toggle" type="checkbox" disabled>
+        <input id="rag-toggle" data-testid="rag-toggle" type="checkbox" disabled>
         <span>Искать по локальной базе</span>
       </label>
       <label class="rag-select-row" title="Какие этапы выполняет поиск">
@@ -98,6 +104,25 @@
         </select>
       </label>
       <div id="rag-status" class="muted">—</div>
+    </section>
+
+    <section class="panel hidden" id="task-memory-panel" data-testid="task-memory-panel">
+      <div class="panel-head">
+        <span class="panel-title">Память задачи</span>
+        <span id="task-memory-status" class="tm-status muted" data-testid="task-memory-status">память пуста</span>
+      </div>
+      <div class="tm-row">
+        <span class="tm-label">Цель</span>
+        <span id="task-memory-goal" class="tm-value" data-testid="task-memory-goal">—</span>
+      </div>
+      <div class="tm-row">
+        <span class="tm-label">Ограничения</span>
+        <span id="task-memory-constraints" class="tm-value" data-testid="task-memory-constraints">—</span>
+      </div>
+      <div class="tm-row">
+        <span class="tm-label">Уточнено</span>
+        <span id="task-memory-clarified" class="tm-value" data-testid="task-memory-clarified">—</span>
+      </div>
     </section>
 
     <section class="panel" id="mcp-panel">
@@ -179,6 +204,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=day24"></script>
+<script src="/app.js?v=day25"></script>
 </body>
 </html>

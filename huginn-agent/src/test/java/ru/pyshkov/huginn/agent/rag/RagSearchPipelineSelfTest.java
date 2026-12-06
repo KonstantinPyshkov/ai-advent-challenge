@@ -38,6 +38,7 @@ public final class RagSearchPipelineSelfTest {
         fullLexicalUsesOriginalQuestion();
         exactMatchBonusPrioritizesLexicalHit();
         prepareEmbedsOnce();
+        prepareExactUsesOneLine();
         emptyResultIsAllowed();
         System.out.println("RagSearchPipelineSelfTest OK");
     }
@@ -291,6 +292,35 @@ public final class RagSearchPipelineSelfTest {
         expectIllegal(() -> fixture.pipeline.search(prepared, null, STRATEGY, COLLECTION));
         expectIllegal(() -> fixture.pipeline.search(prepared, SearchMode.VECTOR_LEXICAL, " ",
                 COLLECTION));
+    }
+
+    private static void prepareExactUsesOneLine() {
+        Fixture fixture = fixture();
+        String restored = "Как работает collectToolCalls?";
+        RagSearchPipeline.PreparedQuery prepared = fixture.pipeline.prepareExact(restored);
+
+        require(restored.equals(prepared.original()), "original=" + prepared.original());
+        require(restored.equals(prepared.query()), "query=" + prepared.query());
+        require(!prepared.rewriteChanged(), "rewriteChanged=true");
+        require(prepared.rewriteError() == null, "rewriteError=" + prepared.rewriteError());
+        require(fixture.model.commands.isEmpty(), "модель вызвана: "
+                + fixture.model.commands.size());
+        require(fixture.embeddings.requests.size() == 1, "эмбеддингов: "
+                + fixture.embeddings.requests.size());
+        require(fixture.embeddings.requests.get(0).equals(List.of(restored)),
+                "эмбеддинг не по восстановленной строке: "
+                        + fixture.embeddings.requests.get(0));
+
+        RagSearchPipeline.SearchResult result = fixture.pipeline.search(
+                prepared, SearchMode.FULL, STRATEGY, COLLECTION);
+        require(result.rewrittenQuery() == null, "появился rewrittenQuery");
+        require(!result.stats().rewriteChanged(), "stats.rewriteChanged");
+        require(result.stats().lexicalFound() > 0,
+                "лексика искала не по той строке: lexicalFound="
+                        + result.stats().lexicalFound());
+
+        expectIllegal(() -> fixture.pipeline.prepareExact(" "));
+        expectIllegal(() -> fixture.pipeline.prepareExact(null));
     }
 
     private static void emptyResultIsAllowed() {

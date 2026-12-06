@@ -2,6 +2,7 @@ package ru.pyshkov.huginn.agent.runtime;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import ru.pyshkov.huginn.agent.rag.TaskMemoryQuestion;
 import ru.pyshkov.huginn.core.AgentEvent;
 import ru.pyshkov.huginn.core.AgentMessage;
 import ru.pyshkov.huginn.core.AgentSession;
@@ -16,16 +17,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
-import java.util.regex.Pattern;
 
 /** Extracts durable key-value facts from each user message. */
 public final class FactsService {
 
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final Pattern MEMORY_QUESTION = Pattern.compile(
-            "(?iu)(что\\s+(сейчас\\s+)?записано|назови\\s+(текущее\\s+)?значени"
-            + "|скопируй|текущее\\s+значение\\s+факта|проверь\\s+память"
-            + "|покажи\\s+память)");
 
     private final ModelPort model;
     private final MemoryPolicy policy;
@@ -42,9 +38,9 @@ public final class FactsService {
     public FactsUpdate update(AgentSession session, String userMessage,
                               Consumer<AgentEvent> events) {
         Instant recordedAt = Instant.now();
-        if ((!"facts".equals(session.strategy()) && !"memory".equals(session.strategy()))
+        if (!extractsFacts(session.strategy())
                 || userMessage == null || userMessage.isBlank()
-                || MEMORY_QUESTION.matcher(userMessage).find()) {
+                || TaskMemoryQuestion.skipsFacts(userMessage)) {
             return new FactsUpdate(session, Map.of(), recordedAt);
         }
         try {
@@ -79,6 +75,11 @@ public final class FactsService {
                     "Не удалось обновить facts: " + e.getMessage()));
             return new FactsUpdate(session, Map.of(), recordedAt);
         }
+    }
+
+    private static boolean extractsFacts(String strategy) {
+        return "facts".equals(strategy) || "memory".equals(strategy)
+                || "dialogue".equals(strategy);
     }
 
     private static AgentSession merge(AgentSession session,
