@@ -77,6 +77,7 @@ public class ChatController {
     private final ExecutorService executor;
     private final ScheduledExecutorService sseScheduler;
     private final ObjectMapper json;
+    private final Day29Service day29;
     private long phaseTickMs = PhaseTicker.TICK_MS;
 
     public ChatController(AgentService service, RagRuntime rag, ConversationStore conversations,
@@ -84,7 +85,7 @@ public class ChatController {
                           ModelPort model, GenerationTracker generations,
                           GenerationRegistry slots, ModelPhaseProbe phaseProbe,
                           ExecutorService executor, ScheduledExecutorService sseScheduler,
-                          ObjectMapper json) {
+                          ObjectMapper json, Day29Service day29) {
         this.service = service;
         this.rag = rag;
         this.conversations = conversations;
@@ -97,6 +98,7 @@ public class ChatController {
         this.executor = executor;
         this.sseScheduler = sseScheduler;
         this.json = json;
+        this.day29 = day29;
     }
 
     /**
@@ -267,6 +269,9 @@ public class ChatController {
                             GenerationRegistry.Generation generation, EventSink sink,
                             PhaseTicker ticker, TurnState state) {
         String content = contentOf(request);
+        if (day29 != null && day29.active()) {
+            return runDay29Turn(id, content, generation, sink, ticker, state);
+        }
         String ragMode = request == null ? null : request.ragMode();
         String ragStrategy = request == null ? null : request.ragStrategy();
         boolean ragRequested = request != null && Boolean.TRUE.equals(request.rag());
@@ -348,6 +353,35 @@ public class ChatController {
             service.send(id, content, plain);
         }
         return state.finalSent.get();
+    }
+
+    /**
+     * Ход режима «Оптимизация локальной LLM» (День 29): вопросы идут строго по
+     * плану прогона, ответ и события формирует {@link Day29Service}.
+     */
+    private boolean runDay29Turn(String id, String content,
+                                 GenerationRegistry.Generation generation,
+                                 EventSink sink, PhaseTicker ticker, TurnState state) {
+        AgentSession session = conversations.find(id).orElse(null);
+        state.baseMessages = session == null ? -1 : session.messages().size();
+        try {
+            emit(sink, "turn_started", Map.of("sessionId", id));
+            ticker.start();
+            day29.answerTurn(id, content, sink, event -> {
+                checkCancelled(generation);
+                if (event instanceof AgentEvent.ModelDelta
+                        || event instanceof AgentEvent.ReasoningDelta) {
+                    generation.markGenerating();
+                    ticker.tokenSeen();
+                }
+            });
+        } catch (GenerationCancelledException e) {
+            day29.abort(e.reason());
+            throw e;
+        }
+        ticker.close();
+        state.finalSent.set(true);
+        return true;
     }
 
     /** Потребитель событий: флаг отмены проверяется до любой обработки. */
@@ -486,7 +520,10 @@ public class ChatController {
     private static Map<String, Object> errorPayload(RuntimeException e) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("message", message(e));
-        if (e instanceof ru.pyshkov.huginn.agent.model.ModelException failure) {
+        if (e instanceof Day29Exception day29Failure) {
+            payload.put("code", day29Failure.code());
+            payload.put("retryable", false);
+        } else if (e instanceof ru.pyshkov.huginn.agent.model.ModelException failure) {
             payload.put("code", failure.code().name());
             payload.put("retryable", failure.retryable());
         } else {

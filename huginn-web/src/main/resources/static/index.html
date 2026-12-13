@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Huginn</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563eb'/%3E%3Ctext x='32' y='43' font-family='Helvetica,Arial' font-size='30' font-weight='700' fill='white' text-anchor='middle'%3EH%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="/styles.css?v=day26">
+<link rel="stylesheet" href="/styles.css?v=day29c">
 </head>
 <body>
 <div id="app">
@@ -21,6 +21,7 @@
         <div><dt>1-й токен</dt><dd id="m-ttft" data-testid="metric-ttft">—</dd></div>
         <div><dt>Ток/с</dt><dd id="m-tps" data-testid="metric-tps">—</dd></div>
         <div><dt>Контекст</dt><dd id="m-ctx" data-testid="metric-ctx">—</dd></div>
+        <div><dt>RAM</dt><dd id="m-ram" data-testid="metric-ram">—</dd></div>
       </dl>
       <div class="ctx">
         <div id="ctx-bar" class="hidden"><div id="ctx-bar-fill"></div></div>
@@ -124,6 +125,17 @@
       <div id="rag-status" class="muted">—</div>
     </section>
 
+    <section class="panel hidden" id="optimization-panel" data-testid="optimization-panel">
+      <div class="panel-head">
+        <span class="panel-title">Оптимизация <span id="optimization-scenario" class="muted"></span></span>
+      </div>
+      <label class="rag-toggle-row" title="Прогон 7 конфигураций локальной модели в этом чате">
+        <input id="optimization-toggle" data-testid="optimization-toggle" type="checkbox">
+        <span>Режим оптимизации (День 29)</span>
+      </label>
+      <div id="optimization-status" class="muted" data-testid="optimization-status">—</div>
+    </section>
+
     <section class="panel hidden" id="task-memory-panel" data-testid="task-memory-panel">
       <div class="panel-head">
         <span class="panel-title">Память задачи</span>
@@ -222,6 +234,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=day27"></script>
+<script src="/app.js?v=day29c"></script>
 </body>
 </html>

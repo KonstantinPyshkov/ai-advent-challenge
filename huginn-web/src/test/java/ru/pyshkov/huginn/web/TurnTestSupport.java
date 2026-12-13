@@ -148,7 +148,7 @@ final class TurnTestSupport {
                 new ProfileService(new MemoryProfileStore()));
         return new ChatController(service, null, store, null, null, model,
                 new GenerationTracker(), registry, probe, executor, scheduler,
-                new ObjectMapper()) {
+                new ObjectMapper(), null) {
             @Override
             SseEmitter newEmitter() {
                 RecordingEmitter emitter = new RecordingEmitter();
@@ -323,7 +323,7 @@ final class TurnTestSupport {
                 new ProfileService(new MemoryProfileStore()));
         return new ChatController(service, null, store, null, null, model,
                 new GenerationTracker(), registry, probe, executor, scheduler,
-                new ObjectMapper());
+                new ObjectMapper(), null);
     }
 
     static ExecutorService executor() {

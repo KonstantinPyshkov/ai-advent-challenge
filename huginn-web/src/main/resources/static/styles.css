@@ -22,13 +22,16 @@ html, body {
   background: var(--bg);
   color: var(--body);
   font: 14px/1.5 -apple-system, "Helvetica Neue", Arial, sans-serif;
+  overflow: hidden;
 }
 
 #app {
   display: grid;
   grid-template-columns: 288px minmax(0, 1fr) 340px;
   height: 100vh;
+  height: 100dvh;
   min-height: 0;
+  overflow: hidden;
 }
 
 /* ---------- left ---------- */
@@ -41,6 +44,7 @@ html, body {
   background: #0e1729;
   border-right: 1px solid var(--border);
   min-height: 0;
+  overflow-y: auto;
 }
 
 #summary {
@@ -264,6 +268,7 @@ html, body {
   border-left: 1px solid var(--border);
   background: #0e1729;
   min-height: 0;
+  overflow-y: auto;
 }
 
 .panel {
@@ -483,6 +488,24 @@ html, body {
   overflow-wrap: anywhere;
 }
 #rag-status.bad { color: var(--danger); }
+
+/* ---------- День 29: оптимизация локальной LLM ---------- */
+
+#optimization-panel { padding: 10px 12px; }
+#optimization-panel .panel-head { margin-bottom: 6px; }
+#optimization-scenario { font-weight: 400; text-transform: none; letter-spacing: 0; }
+#optimization-status {
+  margin-top: 6px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+#optimization-status.active { color: var(--accent); }
+#optimization-status.bad { color: var(--danger); }
+.system-line[data-testid="day29-variant"] {
+  color: var(--ink);
+  border-color: rgba(96, 165, 250, .45);
+}
 
 .rag-search { margin-bottom: 6px; }
 .rag-trace { color: var(--muted); font-size: 11.5px; line-height: 1.4; }

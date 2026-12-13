@@ -30,6 +30,11 @@ const state = {
   models: null,
   modelsBusy: false,
   modelPoll: null,
+  optimization: {
+    available: false, active: false, scenario: null, plan: [], index: 0,
+    stop: false, error: null, status: 'idle'
+  },
+  day29Error: false,
   stats: { turns: 0, steps: 0, prompt: 0, completion: 0, tps: null, lastTotal: 0,
            cached: 0, cachePercent: null, history: 0,
            loadMs: null, ttftMs: null, numCtx: null },
@@ -183,6 +188,8 @@ function renderMetrics() {
         ? Number(state.models.active.numCtx)
         : (Number(state.contextLimit) > 0 ? Number(state.contextLimit) : 0));
   $('m-ctx').textContent = numCtx > 0 ? String(numCtx) : '—';
+  const ram = $('m-ram');
+  if (ram) ram.textContent = fmtSize(state.models?.active?.ramBytes);
 }
 
 /** В LOCAL вместо стоимости — занятая моделью память, в API — стоимость. */
@@ -236,6 +243,7 @@ function updateSummary() {
 /** Причина, по которой переключатель недоступен; пусто — доступен. */
 function modelSwitchBlockedReason() {
   if (currentMode() === 'API') return 'в облачном режиме модель не переключается';
+  if (state.optimization.active) return 'идёт прогон оптимизации';
   if (state.streaming) return 'дождитесь ответа';
   if (state.modelsBusy) return 'переключаю модель…';
   return '';
@@ -358,7 +366,8 @@ function appendSystemLine(text, testId, error) {
 
 /** Переключение локальной модели через POST /api/models/active. */
 async function switchModel(target) {
-  if (!target || state.modelsBusy || state.streaming) return;
+  if (!target || state.modelsBusy || state.streaming
+      || state.optimization.active) return;
   const oldId = state.models?.active?.id || state.config?.model || '—';
   state.modelsBusy = true;
   closeModelMenu();
@@ -388,6 +397,345 @@ async function switchModel(target) {
     state.modelsBusy = false;
     renderModelPicker();
   }
+}
+
+/* ---------------- День 29: режим оптимизации ---------------- */
+
+const OPTIMIZATION_TITLE = 'Оптимизация локальной LLM';
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+/** Подпись сценария в шапке панели: «полный прогон» или «демо». */
+function optimizationScenarioLabel(scenario) {
+  return scenario === 'demo' ? 'демо' : 'полный прогон';
+}
+
+function setOptimizationStatus(text, kind) {
+  const status = $('optimization-status');
+  if (!status) return;
+  status.textContent = text || '—';
+  status.classList.toggle('active', kind === 'active');
+  status.classList.toggle('bad', kind === 'error');
+}
+
+/** Пока идёт прогон, ввод, отправка и создание чатов заблокированы. */
+function syncComposerLock() {
+  const locked = !!state.optimization.active;
+  const compatible = state.current ? isCompatible(state.current) : true;
+  const input = $('message-input');
+  const send = $('send-button');
+  if (input) input.disabled = locked || state.streaming || !compatible;
+  if (send) send.disabled = locked || state.streaming || !compatible;
+  const newChat = $('new-chat');
+  if (newChat) newChat.disabled = locked;
+  if (locked) {
+    const dialogue = $('dialogue-toggle');
+    if (dialogue) dialogue.disabled = true;
+  }
+  renderModelPicker();
+}
+
+/** Панель оптимизации видна только при available; чекбокс — по active. */
+function renderOptimizationPanel() {
+  const opt = state.optimization;
+  const panel = $('optimization-panel');
+  const toggle = $('optimization-toggle');
+  const scenario = $('optimization-scenario');
+  if (panel) panel.classList.toggle('hidden', !opt.available);
+  if (scenario) {
+    scenario.textContent = opt.available
+      ? optimizationScenarioLabel(opt.scenario) : '';
+  }
+  if (toggle) {
+    toggle.checked = !!opt.active;
+    toggle.disabled = !opt.available;
+  }
+  syncComposerLock();
+}
+
+/**
+ * GET /api/day29/status: доступность, сценарий и текущий статус.
+ * Если прогон уже идёт (например, после перезагрузки страницы), второй не
+ * запускаем: показываем «Прогон уже идёт» и оставляем возможность остановить.
+ */
+async function loadDay29Status() {
+  const opt = state.optimization;
+  let status;
+  try {
+    status = await api('/api/day29/status');
+  } catch (e) {
+    opt.available = false;
+    opt.active = false;
+    opt.status = 'idle';
+    renderOptimizationPanel();
+    return;
+  }
+  const wasActive = opt.active;
+  opt.available = status.available === true;
+  if (status.scenario) opt.scenario = status.scenario;
+  opt.status = status.status || 'idle';
+  if (!opt.available) {
+    opt.active = false;
+    renderOptimizationPanel();
+    return;
+  }
+  if (status.active === true) {
+    opt.active = true;
+    if (!wasActive) {
+      opt.stop = false;
+      opt.error = null;
+      setOptimizationStatus('Прогон уже идёт', 'active');
+    }
+  } else {
+    opt.active = false;
+    if (status.status === 'completed') {
+      setOptimizationStatus('Прогон завершён');
+    } else if (status.status === 'stopped') {
+      setOptimizationStatus('Остановлено');
+    } else if (status.status === 'failed') {
+      setOptimizationStatus('Ошибка: '
+        + (opt.error || 'прогон завершился ошибкой'), 'error');
+    } else if (status.status === 'running') {
+      setOptimizationStatus('идёт', 'active');
+    } else {
+      setOptimizationStatus('—');
+    }
+  }
+  renderOptimizationPanel();
+}
+
+/**
+ * Готовит сессию прогона: пустой текущий чат переиспользуем, из чата с
+ * историей создаём новый. Заголовок «Оптимизация локальной LLM» нужен
+ * истории и автоматизации: backend меняет название только у «Новый чат»,
+ * а UI создаёт «Чат HH:MM», поэтому выставляем его через PATCH.
+ */
+async function ensureOptimizationSession() {
+  if (!state.current || !isCompatible(state.current)
+      || (state.current.messages || []).length > 0) {
+    await createSession();
+  }
+  if (!state.current) return null;
+  if (state.current.title === OPTIMIZATION_TITLE) return state.current;
+  try {
+    const updated = await api(`/api/sessions/${state.current.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title: OPTIMIZATION_TITLE })
+    });
+    if (updated) {
+      state.current = updated;
+      $('chat-title').textContent = updated.title || OPTIMIZATION_TITLE;
+      await loadSessions();
+    }
+  } catch (e) {
+    /* Заголовок не влияет на сам прогон: не блокируем запуск. */
+  }
+  return state.current;
+}
+
+/** Запускает прогон и последовательно отправляет вопросы плана. */
+async function startOptimization() {
+  const opt = state.optimization;
+  const toggle = $('optimization-toggle');
+  if (!opt.available) {
+    if (toggle) toggle.checked = false;
+    return;
+  }
+  if (opt.active) return;
+  if (state.streaming) {
+    if (toggle) toggle.checked = false;
+    showChatNotice('Дождитесь ответа: прогон нельзя начать во время генерации');
+    return;
+  }
+  hideChatNotice();
+  let session;
+  try {
+    session = await ensureOptimizationSession();
+  } catch (e) {
+    if (toggle) toggle.checked = false;
+    opt.active = false;
+    opt.error = e.message;
+    opt.status = 'failed';
+    setOptimizationStatus('Ошибка: ' + e.message, 'error');
+    appendSystemLine('Прогон не запущен: ' + e.message, 'day29-start', true);
+    showChatNotice('Режим оптимизации: ' + e.message);
+    syncComposerLock();
+    return;
+  }
+  if (!session) {
+    if (toggle) toggle.checked = false;
+    setOptimizationStatus('Ошибка: нет доступной сессии', 'error');
+    return;
+  }
+
+  // Прогрев первой модели может занять десятки секунд: блокируем ввод сразу,
+  // чтобы в это время не ушёл обычный ход. Отмена во время старта учтётся
+  // после ответа /api/day29/start.
+  opt.active = true;
+  opt.stop = false;
+  opt.error = null;
+  opt.status = 'starting';
+  state.day29Error = false;
+  renderOptimizationPanel();
+  syncComposerLock();
+  setOptimizationStatus('запускаю…', 'active');
+
+  let response;
+  try {
+    response = await api('/api/day29/start', {
+      method: 'POST',
+      body: JSON.stringify({ sessionId: session.id })
+    });
+  } catch (e) {
+    if (toggle) toggle.checked = false;
+    opt.active = false;
+    opt.error = e.message;
+    opt.status = 'failed';
+    showChatNotice('Режим оптимизации: ' + e.message);
+    appendSystemLine('Прогон не запущен: ' + e.message, 'day29-start', true);
+    setOptimizationStatus('Ошибка: ' + e.message, 'error');
+    syncComposerLock();
+    return;
+  }
+  if (opt.stop || !opt.active) {
+    // Пользователь снял режим, пока шёл старт: гасим уже созданный прогон.
+    try {
+      await api('/api/day29/stop', { method: 'POST' });
+    } catch (e) {
+      /* Прогон ещё не успел стать активным. */
+    }
+    opt.active = false;
+    opt.stop = false;
+    opt.status = 'stopped';
+    if (toggle) toggle.checked = false;
+    setOptimizationStatus('Остановлено');
+    syncComposerLock();
+    return;
+  }
+
+  const plan = Array.isArray(response?.plan) ? response.plan : [];
+  if (!plan.length) {
+    if (toggle) toggle.checked = false;
+    opt.active = false;
+    opt.error = 'backend вернул пустой план';
+    opt.status = 'failed';
+    setOptimizationStatus('Ошибка: пустой план', 'error');
+    appendSystemLine('Прогон не запущен: пустой план', 'day29-start', true);
+    syncComposerLock();
+    return;
+  }
+
+  const variants = Array.isArray(response.variants) && response.variants.length
+    ? response.variants.length : 7;
+  const perVariant = Number(response.questionCount) > 0
+    ? Number(response.questionCount)
+    : plan.filter(entry => entry.variantIndex === 0).length;
+  opt.plan = plan;
+  opt.scenario = response.scenario || opt.scenario;
+  opt.index = 0;
+  opt.active = true;
+  opt.stop = false;
+  opt.error = null;
+  opt.status = 'running';
+  state.day29Error = false;
+  renderOptimizationPanel();
+  syncComposerLock();
+
+  const totalText = opt.scenario === 'demo'
+    ? `Прогон: ${variants} конфигураций × ${perVariant} вопроса (демо)`
+    : `Прогон: ${variants} конфигураций × ${perVariant} вопросов`;
+  appendSystemLine(totalText, 'day29-start');
+
+  try {
+    for (let i = 0; i < plan.length; i++) {
+      if (opt.stop || opt.error) break;
+      const entry = plan[i];
+      opt.index = i;
+      if (entry.questionIndex === 0) {
+        appendSystemLine(
+          `Конфигурация ${entry.variantIndex + 1}/${variants} · ${entry.variantLabel}`,
+          'day29-variant');
+      }
+      const totalForVariant = plan.filter(
+        item => item.variantIndex === entry.variantIndex).length;
+      setOptimizationStatus(
+        `вариант ${entry.variantIndex + 1}/${variants} · `
+        + `вопрос ${entry.questionIndex + 1}/${totalForVariant}`, 'active');
+      state.day29Error = false;
+      await sendMessage(entry.questionText);
+      if (state.day29Error || opt.stop) break;
+      await sleep(1000);
+    }
+  } catch (e) {
+    opt.error = e.message;
+    state.day29Error = true;
+  }
+
+  if (opt.stop) {
+    try {
+      await api('/api/day29/stop', { method: 'POST' });
+    } catch (e) {
+      /* Прогон уже остановлен/завершён: UI всё равно снимает режим. */
+    }
+    opt.status = 'stopped';
+    setOptimizationStatus('Остановлено');
+    appendSystemLine('Прогон остановлен', 'day29-stopped');
+  } else if (state.day29Error || opt.error) {
+    const reason = opt.error || 'не удалось выполнить ход прогона';
+    opt.status = 'failed';
+    setOptimizationStatus('Ошибка: ' + reason, 'error');
+    appendSystemLine('Прогон прерван: ' + reason, 'day29-failed', true);
+  } else {
+    opt.status = 'completed';
+    setOptimizationStatus('Прогон завершён');
+    appendSystemLine('Прогон завершён', 'day29-done');
+  }
+
+  opt.active = false;
+  if (toggle) toggle.checked = false;
+  syncComposerLock();
+  renderDialogueMode();
+  renderRagStatus();
+  await refreshModelsLive();
+  await loadSessions();
+  await loadDay29Status();
+}
+
+/**
+ * Останавливает прогон. Во время генерации backend stop не вызываем: цикл
+ * дождётся текущего хода и остановит прогон сам.
+ */
+async function stopOptimization() {
+  const opt = state.optimization;
+  const toggle = $('optimization-toggle');
+  if (!opt.active) {
+    if (toggle) toggle.checked = false;
+    setOptimizationStatus('выключен');
+    syncComposerLock();
+    return;
+  }
+  if (!opt.stop) {
+    opt.stop = true;
+    setOptimizationStatus('Останавливаю…', 'active');
+  }
+  if (state.streaming) return;
+  try {
+    await api('/api/day29/stop', { method: 'POST' });
+  } catch (e) {
+    /* 409: прогон уже завершился — это не ошибка остановки. */
+  }
+  opt.active = false;
+  opt.status = 'stopped';
+  setOptimizationStatus('Остановлено');
+  appendSystemLine('Прогон остановлен', 'day29-stopped');
+  syncComposerLock();
+  renderDialogueMode();
+  renderRagStatus();
+  await refreshModelsLive();
+  await loadSessions();
+  await loadDay29Status();
 }
 
 /* ---------------- sessions ---------------- */
@@ -428,6 +776,10 @@ function renderSessions() {
 }
 
 async function createSession() {
+  if (state.optimization.active) {
+    showChatNotice('Идёт прогон оптимизации: новый чат недоступен до завершения');
+    return null;
+  }
   if (state.streaming) await cancelActiveTurn();
   const session = await api('/api/sessions', {
     method: 'POST',
@@ -442,6 +794,10 @@ async function createSession() {
 }
 
 async function deleteSession(id) {
+  if (state.optimization.active) {
+    showChatNotice('Идёт прогон оптимизации: удаление чата недоступно');
+    return;
+  }
   const session = state.sessions.find(item => item.id === id);
   if (!window.confirm(`Удалить чат «${session?.title || id}»?`)) return;
   await api(`/api/sessions/${id}`, { method: 'DELETE' });
@@ -455,6 +811,11 @@ async function deleteSession(id) {
 }
 
 async function openSession(id) {
+  if (state.optimization.active && state.current
+      && id !== state.current.id) {
+    showChatNotice('Идёт прогон оптимизации: смена чата недоступна');
+    return;
+  }
   if (state.streaming) await cancelActiveTurn();
   state.current = await api(`/api/sessions/${id}`);
   state.currentStrategy = normalizeStrategy(state.current?.strategy);
@@ -1054,7 +1415,8 @@ function renderDialogueMode() {
   const hasMessages = (state.current?.messages || []).length > 0
     || ($('messages')?.querySelectorAll('.message').length > 0);
   toggle.checked = enabled;
-  toggle.disabled = enabled || hasMessages || state.streaming;
+  toggle.disabled = enabled || hasMessages || state.streaming
+    || state.optimization.active;
 
   const lock = $('dialogue-lock-state');
   if (lock) {
@@ -1277,6 +1639,13 @@ function renderRagStatus() {
   const dialogue = dialogueEnabled();
   const mode = $('rag-mode');
   const index = $('rag-index');
+  if (state.optimization.active) {
+    // На время прогона поиск и нарезку задаёт backend Дня 29.
+    toggle.disabled = true;
+    if (mode) mode.disabled = true;
+    if (index) index.disabled = true;
+    return;
+  }
   if (!state.streaming) {
     if (dialogue) {
       // Режим диалога принудительно включает локальную базу и закрепляет её.
@@ -1472,7 +1841,13 @@ function attachSearchBlock(live, payload) {
   if (!chunks.length) {
     const empty = document.createElement('div');
     empty.className = 'rag-source rag-empty muted';
-    empty.textContent = 'по порогу ничего не прошло';
+    if (data.mode === 'vector') {
+      empty.textContent = (stats.vectorDropped || 0) > 0
+        ? 'в контекст не вошло ни одного фрагмента: бюджет промпта'
+        : 'фрагментов нет';
+    } else {
+      empty.textContent = 'по порогу ничего не прошло';
+    }
     box.appendChild(empty);
   }
   chunks.forEach((chunk, position) => appendSourceRow(box, chunk || {}, position + 1));
@@ -1742,6 +2117,8 @@ function memoryOnlySources(evidence) {
 }
 
 function attachEvidenceSources(live, box, payload) {
+  const ctx = live.ragContext || {};
+  const stats = ctx.stats || {};
   const sources = payload.refusal ? [] : (payload.sources || []);
   clearSourceRows(box);
   const head = box.querySelector('.rag-sources-head');
@@ -1749,10 +2126,18 @@ function attachEvidenceSources(live, box, payload) {
   if (!sources.length) {
     const empty = document.createElement('div');
     empty.className = 'rag-empty muted';
-    empty.textContent = payload.refusal
-      ? ((payload.refusalReason === 'threshold' || !(live.ragChunks || []).length)
-          ? 'по порогу ничего не прошло' : 'источники не указаны')
-      : 'источники не указаны';
+    if (payload.refusal) {
+      if (ctx.mode === 'vector' && (stats.vectorDropped || 0) > 0) {
+        empty.textContent = 'в контекст не вошло ни одного фрагмента: бюджет промпта';
+      } else if (payload.refusalReason === 'threshold'
+                 || !(live.ragChunks || []).length) {
+        empty.textContent = 'по порогу ничего не прошло';
+      } else {
+        empty.textContent = 'источники не указаны';
+      }
+    } else {
+      empty.textContent = 'источники не указаны';
+    }
     box.appendChild(empty);
     return;
   }
@@ -1891,17 +2276,27 @@ function handleSse(block, onEvent) {
   onEvent(name, payload);
 }
 
-async function sendMessage() {
+/** Отмечает сбой хода для цикла Дня 29; вне режима ничего не делает. */
+function markDay29Error(message) {
+  if (!state.optimization.active) return;
+  state.day29Error = true;
+  if (message) state.optimization.error = String(message);
+}
+
+async function sendMessage(contentOverride) {
   if (state.streaming) return;
   if (state.current && !isCompatible(state.current)) return;
   const input = $('message-input');
+  if (contentOverride != null) input.value = String(contentOverride);
   const content = input.value.trim();
   if (!content) return;
   if (!state.current) await createSession();
   if (!state.current) return;
 
-  // В режиме диалога поиск по локальной базе обязателен (и закреплён в UI).
-  const useRag = dialogueEnabled() || !!$('rag-toggle')?.checked;
+  // В режиме оптимизации поиск и нарезку задаёт backend (rag: true), а
+  // вопросы берутся только из плана прогона.
+  const useRag = state.optimization.active || dialogueEnabled()
+    || !!$('rag-toggle')?.checked;
   const ragMode = $('rag-mode')?.value || 'full';
   const ragStrategy = $('rag-index')?.value || 'structural';
   state.streaming = true;
@@ -1955,8 +2350,11 @@ async function sendMessage() {
         handleSse(block, (kind, payload) => {
           handleEvent(kind, payload, live, {
             onFinal: (text) => { finalText = text; },
-            onError: (text) => { errorText = text; },
-            onCancelled: () => { cancelled = true; },
+            onError: (text) => { errorText = text; markDay29Error(text); },
+            onCancelled: () => {
+              cancelled = true;
+              markDay29Error('ответ отменён');
+            },
             onBusy: (text) => {
               // Модель занята: это не ошибка. Убираем пузыри и возвращаем текст.
               userEl.remove();
@@ -1964,6 +2362,7 @@ async function sendMessage() {
               input.value = content;
               showChatNotice(text);
               errorText = text;
+              markDay29Error(text);
             }
           });
         });
@@ -1978,6 +2377,7 @@ async function sendMessage() {
     live.text.classList.remove('streaming');
     hidePhaseLine(live);
     live.el.classList.add('message-error');
+    markDay29Error('Ошибка соединения: ' + e.message);
     if ((live.text.textContent || '').trim()) {
       // Частичный ответ уже накоплен: оставляем его и показываем причину.
       messageReason(live, 'Ошибка соединения: ' + e.message);
@@ -1999,12 +2399,9 @@ async function sendMessage() {
     setStopVisible(false);
     stopModelPolling();
     // Состояние могло смениться переключением чата во время генерации.
-    const compatible = state.current ? isCompatible(state.current) : true;
-    input.disabled = !compatible;
-    $('send-button').disabled = !compatible;
     renderDialogueMode();
     renderRagStatus();
-    renderModelPicker();
+    syncComposerLock();
     if (dialogueEnabled()) void loadTaskMemory();
     input.focus();
     // Последний опрос после генерации: RAM и состояние модели.
@@ -2375,8 +2772,14 @@ async function loadHealth() {
 
 function bind() {
   $('new-chat').addEventListener('click', () => createSession());
-  $('send-button').addEventListener('click', sendMessage);
-  $('stop-button').addEventListener('click', stopGeneration);
+  $('send-button').addEventListener('click', () => sendMessage());
+  $('stop-button').addEventListener('click', () => {
+    if (state.optimization.active) {
+      void stopOptimization();
+      return;
+    }
+    void stopGeneration();
+  });
   $('message-input').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
@@ -2452,6 +2855,10 @@ function bind() {
       $('rag-toggle').checked = false;
     }
   });
+  $('optimization-toggle').addEventListener('change', () => {
+    if ($('optimization-toggle').checked) void startOptimization();
+    else void stopOptimization();
+  });
 }
 
 async function boot() {
@@ -2476,6 +2883,7 @@ async function boot() {
     await createSession();
   }
   void loadRagStatus();
+  await loadDay29Status();
   setInterval(loadHealth, 20000);
   setInterval(loadSchedules, 1000);
 }

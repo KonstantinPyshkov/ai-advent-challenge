@@ -474,3 +474,52 @@ java -jar huginn-web/target/huginn-web-1.0.0.jar \
 Qdrant должен быть загружен из `data/day21-index.db`; индекс Дня 21 содержит
 только страницы 1–50 книги, поэтому старые книжные вопросы Дня 22 в него не
 входят.
+
+## Оптимизация локальной LLM (День 29)
+
+Режим в основном чате: правая панель «Оптимизация (День 29)» создаёт новый чат,
+включает переключатель и прогоняет 7 конфигураций локальной модели по 10
+контрольным вопросам. В чате видны обычные пары «вопрос → ответ» с источниками
+и цитатами, системные строки конфигураций, слева — метрики (загрузка, 1-й
+токен, ток/с, окно, RAM), справа — прогресс. Таблиц и выводов в UI нет: они
+собраны в `reports/day29/REPORT.md`.
+
+Конфиги:
+
+- `config/day29/rag.json` — индекс Дня 21 (`data/day21-index.db`), вопросы Дня 29,
+  `topK=5`;
+- `config/day29/rag-eval.json` — 10 вопросов Дня 28 для сопоставимости;
+- `config/day29/rag-bench.json` — 7 вариантов, шаблоны T1–T3, сценарии `full`
+  (10 вопросов на вариант) и `demo` (2 вопроса: `sviazhsk-28-days`,
+  `c1-toolcall`), `maxOutputTokens=400`, бюджет памяти 12 ГиБ;
+- `config/day29/selected.json` — выбранная полным прогоном конфигурация
+  (создаётся приложением).
+
+API:
+
+```bash
+curl -s http://127.0.0.1:8100/api/day29/status
+curl -s -X POST http://127.0.0.1:8100/api/day29/start \
+  -H 'Content-Type: application/json' -d '{"sessionId":"..."}'
+curl -s -X POST http://127.0.0.1:8100/api/day29/stop
+```
+
+Запуск с нужным сценарием:
+
+```bash
+java -jar huginn-web/target/huginn-web-1.0.0.jar \
+  --huginn.rag-config=config/day29/rag.json \
+  --huginn.rag-bench-config=config/day29/rag-bench.json \
+  --huginn.rag-bench-scenario=full
+```
+
+Отчёты: `data/day29/bench-full.json` (7×10, рекомендация, `memoryChoice`) и
+`data/day29/bench-demo.json` (7×2, без выбора). Demo не перезаписывает полный
+отчёт и `selected.json`. Автоматизация: `./automation/run_day29.sh --full`
+(полный прогон заранее, без записи) и `./automation/run_day29.sh --demo`
+(демонстрация для видео, требует готовый полный прогон).
+
+Ограничения: RAM — пик `size_vram` из `/api/ps` после ответов; модель
+выгружается перед каждым вариантом; `bge-m3` (0,69 ГБ) вне таблицы. MLX не
+обрезает промпт по `num_ctx`, поэтому 8192/2048/1024 — бюджет сборщика
+фрагментов, а не жёсткий лимит раннера.

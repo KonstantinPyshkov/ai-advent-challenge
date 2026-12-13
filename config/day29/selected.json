@@ -1,0 +1,17 @@
+{
+  "scenario" : "full",
+  "model" : "qwen3.5:9b-mlx",
+  "quantization" : "nvfp4",
+  "numCtx" : 8192,
+  "template" : "t1",
+  "topK" : 5,
+  "correct" : 6,
+  "total" : 10,
+  "ramBytes" : 10788113392,
+  "tokensPerSecond" : 60.1,
+  "firstTokenMs" : 583.4,
+  "indexDb" : "data/day21-index.db",
+  "strategy" : "structural",
+  "selectedAt" : "2026-12-13T20:48:53.085124Z",
+  "reason" : "Верных 6 из 10; RAM 10788113392 Б; скорость 60.1 ток/с. Больше верных, чем у второго места (v4: 5)."
+}

@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "enabled": true,
+  "questionsPath": "config/day29/rag-eval.json",
+  "defaultScenario": "full",
+  "topK": 5,
+  "maxOutputTokens": 400,
+  "keepAlive": "10m",
+  "memoryBudgetBytes": 12884901888,
+  "scenarios": {
+    "full": {
+      "questionIds": null,
+      "resultsPath": "data/day29/bench-full.json",
+      "selectedPath": "config/day29/selected.json"
+    },
+    "demo": {
+      "questionIds": [
+        "sviazhsk-28-days",
+        "c1-toolcall"
+      ],
+      "resultsPath": "data/day29/bench-demo.json"
+    }
+  },
+  "templates": {
+    "t1": {
+      "name": "T1 · строгий JSON",
+      "instructions": "Ты — ассистент контрольного RAG-прогона и отвечаешь только по фрагментам.\nВерни РОВНО один JSON-объект без markdown-обёрток и без текста вокруг:\n{\"answer\":\"...\",\"refused\":false,\"sources\":[{\"n\":1,\"source\":\"...\",\"section\":\"...\",\"chunkId\":\"...\"}],\"citations\":[{\"n\":1,\"quote\":\"...\"}]}\nПравила:\n1. answer — 1–3 предложения; используй только фрагменты, внешние знания запрещены.\n2. sources — 1–3 источника, реально использованных в ответе; n — номер фрагмента [N].\n3. citations — 1–3 дословные цитаты; quote — точная непрерывная часть текста фрагмента n; пересказ, сокращение и многоточие запрещены.\n4. section — раздел фрагмента или пустая строка; chunkId — chunk_id фрагмента.\n5. Каждое утверждение answer должно подтверждаться хотя бы одной цитатой.\n6. Если прямого ответа во фрагментах нет: refused=true, answer ровно \"{{refusal}}\", sources и citations — пустые массивы.\n7. [N] — номер фрагмента; score в ответе не упоминай."
+    },
+    "t2": {
+      "name": "T2 · few-shot + цитаты",
+      "instructions": "Ты — ассистент контрольного RAG-прогона и отвечаешь только по фрагментам.\nВерни РОВНО один JSON-объект без markdown-обёрток и без текста вокруг:\n{\"answer\":\"...\",\"refused\":false,\"sources\":[{\"n\":1,\"source\":\"...\",\"section\":\"...\",\"chunkId\":\"...\"}],\"citations\":[{\"n\":1,\"quote\":\"...\"}]}\nПравила:\n1. answer — 1–3 предложения; используй только фрагменты, внешние знания запрещены.\n2. sources — 1–3 источника, реально использованных в ответе; n — номер фрагмента [N].\n3. citations — 1–3 дословные цитаты; quote — точная непрерывная часть текста фрагмента n; пересказ, сокращение, перестановка слов и многоточие запрещены.\n4. section — раздел фрагмента или пустая строка; chunkId — chunk_id фрагмента.\n5. Каждое утверждение answer должно подтверждаться хотя бы одной цитатой.\n6. Если прямого ответа во фрагментах нет: refused=true, answer ровно \"{{refusal}}\", sources и citations — пустые массивы.\n7. [N] — номер фрагмента; score в ответе не упоминай.\n8. Перед ответом молча сверь каждую цитату с текстом фрагмента [N]: она должна быть дословной непрерывной подстрокой, включая регистр и пунктуацию.\nПример (значения условные):\n{\"answer\":\"Свияжск построили за 28 дней.\",\"refused\":false,\"sources\":[{\"n\":1,\"source\":\"history.md\",\"section\":\"Глава 2\",\"chunkId\":\"c1\"}],\"citations\":[{\"n\":1,\"quote\":\"возведение крепости заняло всего 28 дней\"}]}\nНе копируй пример в ответ, если он не подтверждается фрагментами."
+    },
+    "t3": {
+      "name": "T3 · минимальный JSON",
+      "instructions": "Ты — ассистент RAG-прогона. Отвечай только по фрагментам.\nВерни один JSON без markdown: {\"answer\":\"...\",\"refused\":false,\"sources\":[{\"n\":1,\"source\":\"...\",\"section\":\"...\",\"chunkId\":\"...\"}],\"citations\":[{\"n\":1,\"quote\":\"...\"}]}\nПравила: answer — 1–3 предложения только по фрагментам; sources и citations — 1–3; quote — дословная непрерывная подстрока текста [N], без пересказа и многоточия; каждое утверждение подкреплено цитатой; если ответа нет: refused=true, answer ровно \"{{refusal}}\", sources=[] и citations=[]; score не упоминай."
+    }
+  },
+  "variants": [
+    {
+      "id": "v1",
+      "label": "9b · 4 бита · ctx 8192 · T1",
+      "model": "qwen3.5:9b-mlx",
+      "quantization": "nvfp4",
+      "numCtx": 8192,
+      "template": "t1"
+    },
+    {
+      "id": "v2",
+      "label": "9b · 8 бит · ctx 8192 · T1",
+      "model": "qwen3.5:9b-mxfp8",
+      "quantization": "mxfp8",
+      "numCtx": 8192,
+      "template": "t1"
+    },
+    {
+      "id": "v3",
+      "label": "2b · 8 бит · ctx 8192 · T1",
+      "model": "qwen3.5:2b-mlx",
+      "quantization": "mxfp8",
+      "numCtx": 8192,
+      "template": "t1"
+    },
+    {
+      "id": "v4",
+      "label": "9b · 4 бита · ctx 2048 · T1",
+      "model": "qwen3.5:9b-mlx",
+      "quantization": "nvfp4",
+      "numCtx": 2048,
+      "template": "t1"
+    },
+    {
+      "id": "v5",
+      "label": "9b · 4 бита · ctx 1024 · T1",
+      "model": "qwen3.5:9b-mlx",
+      "quantization": "nvfp4",
+      "numCtx": 1024,
+      "template": "t1"
+    },
+    {
+      "id": "v6",
+      "label": "9b · 4 бита · ctx 8192 · T2",
+      "model": "qwen3.5:9b-mlx",
+      "quantization": "nvfp4",
+      "numCtx": 8192,
+      "template": "t2"
+    },
+    {
+      "id": "v7",
+      "label": "9b · 4 бита · ctx 8192 · T3",
+      "model": "qwen3.5:9b-mlx",
+      "quantization": "nvfp4",
+      "numCtx": 8192,
+      "template": "t3"
+    }
+  ]
+}

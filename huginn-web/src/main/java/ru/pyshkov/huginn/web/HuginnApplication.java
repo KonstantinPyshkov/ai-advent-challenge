@@ -32,6 +32,11 @@ import ru.pyshkov.huginn.agent.rag.control.RagControlConfigLoader;
 import ru.pyshkov.huginn.agent.rag.control.RagControlException;
 import ru.pyshkov.huginn.agent.rag.control.RagControlReportStore;
 import ru.pyshkov.huginn.agent.rag.control.RagControlRetriever;
+import ru.pyshkov.huginn.agent.rag.bench.Day29Config;
+import ru.pyshkov.huginn.agent.rag.bench.Day29ConfigLoader;
+import ru.pyshkov.huginn.agent.rag.bench.Day29MemoryProbe;
+import ru.pyshkov.huginn.agent.rag.bench.Day29ModelSwitch;
+import ru.pyshkov.huginn.agent.rag.bench.Day29ReportStore;
 import ru.pyshkov.huginn.agent.store.SqliteConversationStore;
 import ru.pyshkov.huginn.agent.store.SqliteInvariantStore;
 import ru.pyshkov.huginn.agent.store.SqliteMemoryStore;
@@ -502,6 +507,43 @@ public class HuginnApplication {
             @Value("${huginn.num-ctx:8192}") int numCtx,
             RagControlRetriever retriever, RagControlReportStore reportStore) {
         return new RagControlService(config, model, runtime, numCtx, retriever, reportStore);
+    }
+
+    /** Конфиг Дня 29; битый или отсутствующий файл выключает режим. */
+    @Bean
+    Day29Config day29Config(
+            @Value("${huginn.rag-bench-config:config/day29/rag-bench.json}") String path) {
+        return new Day29ConfigLoader().load(Path.of(path));
+    }
+
+    /** Узкий порт переключения моделей поверх общего ModelSwitchService. */
+    @Bean
+    Day29ModelSwitch day29ModelSwitch(ModelSwitchService service) {
+        return new Day29ModelSwitchAdapter(service);
+    }
+
+    /** Замер RAM активной модели по данным ModelSwitchService. */
+    @Bean
+    Day29MemoryProbe day29MemoryProbe(Day29ModelSwitch models) {
+        return new Day29MemoryProbe(models);
+    }
+
+    /** Атомарная запись отчётов и selected.json Дня 29. */
+    @Bean
+    Day29ReportStore day29ReportStore() {
+        return new Day29ReportStore();
+    }
+
+    /** Один активный прогон Дня 29 в основном чате. */
+    @Bean
+    Day29Service day29Service(Day29Config config, RagRuntime runtime,
+                              RagControlRetriever retriever, ModelPort model,
+                              Day29ModelSwitch models, Day29MemoryProbe memory,
+                              ConversationStore conversations, AgentService agentService,
+                              Day29ReportStore reports,
+                              @Value("${huginn.rag-bench-scenario:full}") String scenario) {
+        return new Day29Service(config, runtime, retriever, model, models, memory,
+                conversations, agentService, reports, scenario);
     }
 
     /** Основной исполнитель ходов; @Primary, чтобы такт фаз не перетягивал его. */

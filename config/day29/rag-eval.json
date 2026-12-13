@@ -1,0 +1,206 @@
+{
+  "version": 1,
+  "topK": 5,
+  "questions": [
+    {
+      "id": "elena-kopeika",
+      "question": "Что было изображено на монетах, которые при Елене Глинской стали называть копейками, и как называлась монета в четверть копейки?",
+      "source": "data/documents/History_of_Russia_7th_grade.md",
+      "anchor": "на них был изображён всадник с копьём",
+      "expected": "На копейках изображали всадника с копьём; монету в четверть копейки называли полушкой.",
+      "facts": [
+        [
+          "всадник с копьём",
+          "всадника с копьём"
+        ],
+        [
+          "полушка",
+          "полушку",
+          "полушкой"
+        ]
+      ]
+    },
+    {
+      "id": "ivan-wedding-1547",
+      "question": "Когда и в каком соборе состоялось венчание Ивана IV на царство и какой венец возложил на него митрополит Макарий?",
+      "source": "data/documents/History_of_Russia_7th_grade.md",
+      "anchor": "Венчание на царство произошло 16 января 1547 г.",
+      "expected": "16 января 1547 г. в Успенском соборе Московского Кремля; митрополит Макарий возложил на Ивана царский венец — шапку Мономаха.",
+      "facts": [
+        [
+          "16 января 1547",
+          "16 января 1547 г."
+        ],
+        [
+          "Успенском соборе",
+          "Успенского собора",
+          "Успенский собор"
+        ],
+        [
+          "шапку Мономаха",
+          "шапка Мономаха",
+          "шапки Мономаха"
+        ]
+      ]
+    },
+    {
+      "id": "prihor-categories",
+      "question": "Из кого набирались служилые люди «по прибору» и какие категории к ним относились в XVI веке?",
+      "source": "data/documents/History_of_Russia_7th_grade.md",
+      "anchor": "к данной категории относились пищальщики, стрельцы, пушкари",
+      "expected": "Их набирали из простолюдинов; к служилым людям «по прибору» относились пищальщики, стрельцы, пушкари, оружейные мастера и городовые казаки.",
+      "facts": [
+        [
+          "простолюдин",
+          "простолюдинов"
+        ],
+        [
+          "пищальщики"
+        ],
+        [
+          "стрельцы"
+        ],
+        [
+          "пушкари"
+        ]
+      ]
+    },
+    {
+      "id": "cossacks-don-dnepr",
+      "question": "Где в XVI веке сложились автономные казачьи сообщества и кто возглавлял отдельные казачьи отряды?",
+      "source": "data/documents/History_of_Russia_7th_grade.md",
+      "anchor": "сложились автономные сообщества казаков на Дону и в низовьях Днепра",
+      "expected": "На Дону и в низовьях Днепра; отдельные казачьи отряды возглавляли выборные атаманы.",
+      "facts": [
+        [
+          "Дону",
+          "Дон"
+        ],
+        [
+          "Днепра",
+          "Днепр"
+        ],
+        [
+          "выборными атаманами",
+          "выборные атаманы",
+          "атаманами"
+        ]
+      ]
+    },
+    {
+      "id": "sviazhsk-28-days",
+      "question": "Кто руководил строительством крепости Свияжск и сколько дней заняло её возведение?",
+      "source": "data/documents/History_of_Russia_7th_grade.md",
+      "anchor": "Строили Свияжск под руководством дьяка Ивана Выродкова",
+      "expected": "Свияжск строили под руководством дьяка Ивана Выродкова; возведение крепости заняло всего 28 дней.",
+      "facts": [
+        [
+          "Свияжск",
+          "Свияжска"
+        ],
+        [
+          "Выродков",
+          "Выродкова"
+        ],
+        [
+          "28 дней",
+          "28"
+        ]
+      ]
+    },
+    {
+      "id": "r1-stdio",
+      "question": "Зачем в конфиге MCP-сервера нужен запуск через стандартные потоки ввода-вывода, а не через Docker?",
+      "source": "data/documents/config-README.md",
+      "chunkId": "structural-config-README-00011",
+      "anchor": "локальной отладки и тестов",
+      "expected": "Для локальной отладки и тестов; в этом режиме задаются command и args.",
+      "facts": [
+        [
+          "stdio"
+        ],
+        [
+          "локальной отладки"
+        ],
+        [
+          "тестов"
+        ]
+      ]
+    },
+    {
+      "id": "r2-memory",
+      "question": "Какие типы правил памяти поддерживает Huginn и какой из них удаляется после завершения задачи?",
+      "source": "data/documents/config-README.md",
+      "chunkId": "structural-config-README-00008",
+      "anchor": "живёт в рабочей памяти и удаляется после завершения задачи",
+      "expected": "SINGLE, LIST, EPHEMERAL; EPHEMERAL живёт в рабочей памяти и удаляется после завершения задачи.",
+      "facts": [
+        [
+          "SINGLE"
+        ],
+        [
+          "LIST"
+        ],
+        [
+          "EPHEMERAL"
+        ]
+      ]
+    },
+    {
+      "id": "r3-monitor",
+      "question": "Назови инструменты сервера мониторинга котировок и что возвращает сводка за период.",
+      "source": "data/documents/config-README.md",
+      "chunkId": "structural-config-README-00015",
+      "anchor": "число, минимум, максимум, среднее, первый и последний замер за период",
+      "expected": "collect_quote, save_quote, read_period; read_period показывает число, минимум, максимум, среднее, первый и последний замер за период.",
+      "facts": [
+        [
+          "collect_quote"
+        ],
+        [
+          "save_quote"
+        ],
+        [
+          "read_period"
+        ],
+        [
+          "за период"
+        ]
+      ]
+    },
+    {
+      "id": "c1-toolcall",
+      "question": "Какие поля содержит событие запроса вызова инструмента в AgentEvent?",
+      "source": "data/documents/AgentEvent.java",
+      "chunkId": "structural-AgentEvent-00005",
+      "anchor": "record ToolCallRequested(ToolCall call)",
+      "expected": "Одно поле call типа ToolCall: record ToolCallRequested(ToolCall call).",
+      "facts": [
+        [
+          "ToolCallRequested"
+        ],
+        [
+          "ToolCall call",
+          "call типа ToolCall"
+        ]
+      ]
+    },
+    {
+      "id": "c2-collect",
+      "question": "Как адаптер Ollama разбирает вызовы инструментов из потокового ответа?",
+      "source": "data/documents/OllamaModelPort.java",
+      "chunkId": "structural-OllamaModelPort-00011",
+      "anchor": "private static void collectToolCalls(JsonNode calls, Map<String, ToolCall> target)",
+      "expected": "Проходит по массиву calls, читает function/name/arguments и складывает ToolCall в target.",
+      "facts": [
+        [
+          "ToolCall"
+        ],
+        [
+          "function",
+          "функци"
+        ]
+      ]
+    }
+  ]
+}
