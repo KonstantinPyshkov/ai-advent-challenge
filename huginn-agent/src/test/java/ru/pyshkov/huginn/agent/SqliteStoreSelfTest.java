@@ -5,6 +5,7 @@ import ru.pyshkov.huginn.agent.store.SqliteConversationStore;
 import ru.pyshkov.huginn.core.AgentLimits;
 import ru.pyshkov.huginn.core.AgentMessage;
 import ru.pyshkov.huginn.core.AgentSession;
+import ru.pyshkov.huginn.core.MessageStatus;
 import ru.pyshkov.huginn.core.Mode;
 import ru.pyshkov.huginn.core.Role;
 import ru.pyshkov.huginn.core.ToolCall;
@@ -34,6 +35,24 @@ public final class SqliteStoreSelfTest {
             require(loaded.messages().get(1).usage().totalTokens() == 120, "usage mismatch");
             require("call-1".equals(loaded.messages().get(2).toolCallId()), "tool call id missing");
             require(reopened.list().size() == 1, "session list");
+
+            // Статус частичного ответа переживает запись и чтение (День 27).
+            Instant now = Instant.parse("2026-11-15T12:00:00Z");
+            AgentSession partial = new AgentSession("s2", "частичный", Mode.LOCAL,
+                    "qwen3.5:9b-mlx", "full",
+                    List.of(new AgentMessage("p1", Role.USER, "Вопрос", List.of(),
+                                    null, null, null, now),
+                            new AgentMessage("p2", Role.ASSISTANT, "abc", List.of(),
+                                    null, null, null, now, MessageStatus.INTERRUPTED)),
+                    Map.of(), null, 0, AgentLimits.defaults(), now, now);
+            reopened.create(partial);
+            AgentSession partialRead = reopened.find("s2").orElseThrow();
+            require(partialRead.messages().get(0).status() == null,
+                    "обычное сообщение не должно иметь статуса");
+            require(partialRead.messages().get(1).status() == MessageStatus.INTERRUPTED,
+                    "статус после чтения: " + partialRead.messages().get(1).status());
+            require("abc".equals(partialRead.messages().get(1).content()),
+                    "текст частичного ответа");
 
             reopened.delete(session.id());
             require(reopened.find(session.id()).isEmpty(), "delete failed");

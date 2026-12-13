@@ -439,7 +439,7 @@ public final class AgentService {
             messages.set(index, new AgentMessage(
                     message.id(), Role.ASSISTANT, clean, message.toolCalls(),
                     message.toolCallId(), message.toolName(), message.usage(),
-                    message.createdAt()));
+                    message.createdAt(), message.status()));
             return new AgentSession(
                     session.id(), session.title(), session.mode(), session.modelId(),
                     session.strategy(), messages, session.facts(), session.summary(),
@@ -470,7 +470,7 @@ public final class AgentService {
             messages.set(index, new AgentMessage(
                     message.id(), Role.USER, original, message.toolCalls(),
                     message.toolCallId(), message.toolName(), message.usage(),
-                    message.createdAt()));
+                    message.createdAt(), message.status()));
             AgentSession updated = new AgentSession(
                     session.id(), session.title(), session.mode(), session.modelId(),
                     session.strategy(), messages, session.facts(), session.summary(),

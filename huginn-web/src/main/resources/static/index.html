@@ -80,9 +80,11 @@
     </div>
 
     <footer class="composer">
+      <div id="chat-notice" class="chat-notice hidden" data-testid="chat-notice"></div>
       <div class="composer-main">
         <textarea id="message-input" rows="3" placeholder="Сообщение Huginn… Shift+Enter — новая строка"></textarea>
         <button id="send-button" type="button">Отправить</button>
+        <button id="stop-button" class="hidden" data-testid="stop-button" type="button">Стоп</button>
       </div>
     </footer>
   </main>
@@ -217,6 +219,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=day26"></script>
+<script src="/app.js?v=day27"></script>
 </body>
 </html>

@@ -1,7 +1,8 @@
 package ru.pyshkov.huginn.web;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.http.MediaType;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -18,24 +19,43 @@ import ru.pyshkov.huginn.agent.rag.SearchMode;
 import ru.pyshkov.huginn.agent.rag.TaskMemoryQuestion;
 import ru.pyshkov.huginn.agent.runtime.MemoryService;
 import ru.pyshkov.huginn.core.AgentEvent;
+import ru.pyshkov.huginn.core.AgentMessage;
 import ru.pyshkov.huginn.core.AgentSession;
 import ru.pyshkov.huginn.core.ConversationStore;
+import ru.pyshkov.huginn.core.GenerationCancelledException;
+import ru.pyshkov.huginn.core.MessageStatus;
 import ru.pyshkov.huginn.core.ModelMetrics;
 import ru.pyshkov.huginn.core.ModelPort;
+import ru.pyshkov.huginn.core.Role;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 @RestController
 @RequestMapping("/api")
 public class ChatController {
+
+    /** Отказ второго запроса на время генерации. */
+    public static final String BUSY_MESSAGE =
+            "Модель занята: идёт генерация. Дождитесь ответа или нажмите «Стоп».";
+
+    /** Причина отмены: пользователь нажал «Стоп». */
+    public static final String REASON_USER = "user";
+    /** Причина отмены: вкладка закрыта или поток событий оборвался. */
+    public static final String REASON_CLIENT = "client";
+
+    private static final long SSE_TIMEOUT_MS = 300_000L;
 
     /**
      * Стратегия сессии режима диалога Дня 25: восстановление вопроса из
@@ -52,13 +72,19 @@ public class ChatController {
     private final DialogueQuestionRestorer restorer;
     private final ModelPort model;
     private final GenerationTracker generations;
+    private final GenerationRegistry slots;
+    private final ModelPhaseProbe phaseProbe;
     private final ExecutorService executor;
+    private final ScheduledExecutorService sseScheduler;
     private final ObjectMapper json;
+    private long phaseTickMs = PhaseTicker.TICK_MS;
 
     public ChatController(AgentService service, RagRuntime rag, ConversationStore conversations,
                           MemoryService memory, DialogueQuestionRestorer restorer,
                           ModelPort model, GenerationTracker generations,
-                          ExecutorService executor, ObjectMapper json) {
+                          GenerationRegistry slots, ModelPhaseProbe phaseProbe,
+                          ExecutorService executor, ScheduledExecutorService sseScheduler,
+                          ObjectMapper json) {
         this.service = service;
         this.rag = rag;
         this.conversations = conversations;
@@ -66,91 +92,408 @@ public class ChatController {
         this.restorer = restorer;
         this.model = model;
         this.generations = generations;
+        this.slots = slots;
+        this.phaseProbe = phaseProbe;
         this.executor = executor;
+        this.sseScheduler = sseScheduler;
         this.json = json;
     }
 
-    @PostMapping(value = "/sessions/{id}/messages",
-            produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter send(@PathVariable("id") String id, @RequestBody MessageRequest request) {
-        SseEmitter emitter = new SseEmitter(300_000L);
-        AtomicBoolean errorSent = new AtomicBoolean(false);
-        String content = request == null ? null : request.content();
-        String ragMode = request == null ? null : request.ragMode();
-        String ragStrategy = request == null ? null : request.ragStrategy();
-        boolean ragRequested = request != null && Boolean.TRUE.equals(request.rag());
+    /**
+     * Запускает ход и отдаёт его события потоком.
+     *
+     * <p>Слот занят? Тогда в поток уходит одно событие {@code agent_error} с
+     * кодом {@code BUSY}: единый тип возврата и одинаковое поведение в
+     * браузере, а модель для второго запроса не вызывается.</p>
+     *
+     * @return поток SSE-событий; при занятом слоте — уже завершённый поток с
+     *         {@code agent_error}
+     */
+    @PostMapping("/sessions/{id}/messages")
+    public SseEmitter send(@PathVariable("id") String id,
+                           @RequestBody(required = false) MessageRequest request) {
+        String requestId = request == null || request.requestId() == null
+                || request.requestId().isBlank()
+                ? UUID.randomUUID().toString()
+                : request.requestId().strip();
+        GenerationRegistry.Generation generation = slots.begin(requestId, id, modelId());
+        if (generation == null) {
+            return busyEmitter();
+        }
+        SseEmitter emitter = newEmitter();
+        AtomicBoolean finished = new AtomicBoolean(false);
+        EventSink raw = (name, payload) -> emitter.send(
+                SseEmitter.event().name(name).data(json.writeValueAsString(payload)));
+        emitter.onCompletion(() -> clientGone(generation, finished));
+        emitter.onError(error -> clientGone(generation, finished));
+        emitter.onTimeout(() -> clientGone(generation, finished));
+        startTurn(id, request, generation, raw, finished, emitter::complete);
+        return emitter;
+    }
+
+    /** Эмиттер хода. Самотесты подменяют его записывающей заглушкой. */
+    SseEmitter newEmitter() {
+        return new SseEmitter(SSE_TIMEOUT_MS);
+    }
+
+    /**
+     * Ответ на второй запрос во время генерации: одно {@code agent_error} с
+     * кодом {@code BUSY} и сразу завершение потока.
+     */
+    private SseEmitter busyEmitter() {
+        SseEmitter emitter = newEmitter();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("message", BUSY_MESSAGE);
+        payload.put("code", "BUSY");
+        payload.put("retryable", true);
+        try {
+            emitter.send(SseEmitter.event().name("agent_error")
+                    .data(json.writeValueAsString(payload)));
+        } catch (IOException | RuntimeException e) {
+            // Клиент уже отключён: запись в эмиттер игнорируется.
+        }
+        emitter.complete();
+        return emitter;
+    }
+
+    /**
+     * Отмена активного хода. Отмена кооперативная: флаг увидит потребитель
+     * событий и закроет поток к модели.
+     *
+     * @return {@code 200 {"cancelled":true,"reason":...}} или
+     *         {@code 404 {"cancelled":false}}, если такого хода нет
+     */
+    @PostMapping("/sessions/{id}/messages/{requestId}/cancel")
+    public ResponseEntity<Map<String, Object>> cancel(
+            @PathVariable("id") String id,
+            @PathVariable("requestId") String requestId,
+            @RequestBody(required = false) CancelRequest request) {
+        String requested = request == null ? null : request.reason();
+        String reason = requested == null ? "" : requested.strip().toLowerCase(Locale.ROOT);
+        if (!REASON_CLIENT.equals(reason)) {
+            reason = REASON_USER;
+        }
+        if (!slots.cancel(id, requestId, reason)) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("cancelled", false));
+        }
+        return ResponseEntity.ok(Map.of("cancelled", true, "reason", reason));
+    }
+
+    /** Период такта фаз; самотесты уменьшают его, чтобы не ждать 700 мс. */
+    void phaseTickMs(long value) {
+        this.phaseTickMs = value <= 0 ? PhaseTicker.TICK_MS : value;
+    }
+
+    /** Выполняет ход в фоновом потоке и всегда освобождает слот. */
+    void startTurn(String sessionId, MessageRequest request,
+                   GenerationRegistry.Generation generation, EventSink raw,
+                   AtomicBoolean finished, Runnable onComplete) {
+        TurnState state = new TurnState();
         generations.begin();
         try {
             executor.submit(() -> {
+                PhaseTicker ticker = new PhaseTicker(raw, generation, phaseProbe,
+                        sseScheduler, provider(), phaseTickMs);
+                EventSink sink = guardedSink(generation, raw);
                 try {
-                    AgentSession session = conversations.find(id).orElse(null);
-                    boolean dialogue = session != null
-                            && DIALOGUE_STRATEGY.equals(session.strategy());
-                    if (ragRequested || dialogue) {
-                        RagRun run = dialogue
-                                ? dialogueBlock(emitter, session, content, ragMode, ragStrategy)
-                                : ragBlock(emitter, content, ragMode, ragStrategy);
-                        if (run == null) {
-                            // rag_error уже отправлен: без RAG не отвечаем.
-                            return;
-                        }
-                        if (run.context().isEmpty() && !run.memoryAnswerRequired()) {
-                            // Поиск не нашёл релевантных фрагментов: детерминированный
-                            // отказ без вызова модели. В режиме диалога наблюдение
-                            // сохраняет извлечённые факты и память до отказа.
-                            if (dialogue) {
-                                service.observe(id, content);
-                            }
-                            RagTurnResult fixed = service.sendFixed(id, content,
-                                    RagPromptBuilder.THRESHOLD_REFUSAL, "threshold", event -> {
-                                    });
-                            emit(emitter, "turn_started", Map.of("sessionId", id));
-                            emit(emitter, "rag_evidence", fixed.answer());
-                            emitFinal(emitter, fixed.turn().content());
-                        } else {
-                            // Сырой TurnFinished не должен уйти в SSE: в history и в
-                            // final попадает только очищенный ответ после разбора.
-                            Consumer<AgentEvent> wrapped = event -> {
-                                if (event instanceof AgentEvent.AgentError) {
-                                    errorSent.set(true);
-                                }
-                                if (event instanceof AgentEvent.TurnFinished) {
-                                    return;
-                                }
-                                send(emitter, event);
-                            };
-                            RagTurnResult result = dialogue
-                                    ? service.sendRag(id, content, run.restoredQuestion(),
-                                            run.prompt(), run.context(),
-                                            run.memoryAnswerRequired(), wrapped)
-                                    : service.sendRag(id, content, run.prompt(), run.context(),
-                                            wrapped);
-                            emit(emitter, "rag_evidence", result.answer());
-                            emitFinal(emitter, result.turn().content());
-                        }
-                    } else {
-                        service.send(id, content, event -> {
-                            if (event instanceof AgentEvent.AgentError) {
-                                errorSent.set(true);
-                            }
-                            send(emitter, event);
-                        });
-                    }
+                    runTurn(sessionId, request, generation, sink, ticker, state);
+                } catch (GenerationCancelledException e) {
+                    ticker.close();
+                    emitCancelled(raw, generation, e.reason());
+                    savePartial(sessionId, contentOf(request), generation, state,
+                            cancelledStatus(e.reason()));
                 } catch (RuntimeException e) {
-                    if (!errorSent.get()) {
-                        send(emitter, new AgentEvent.AgentError(e.getMessage()));
+                    ticker.close();
+                    if (generation.cancelled()) {
+                        emitCancelled(raw, generation, generation.cancelReason());
+                        savePartial(sessionId, contentOf(request), generation, state,
+                                cancelledStatus(generation.cancelReason()));
+                    } else {
+                        if (!state.errorSent.get()) {
+                            try {
+                                emit(raw, "agent_error", errorPayload(e));
+                            } catch (RuntimeException writeFailure) {
+                                // Эмиттер уже закрыт: ошибку не показать, а
+                                // сохранение частичного ответа прерывать нельзя.
+                                generation.cancel(REASON_CLIENT);
+                            }
+                        }
+                        if (generation.cancelled()) {
+                            savePartial(sessionId, contentOf(request), generation, state,
+                                    cancelledStatus(generation.cancelReason()));
+                        } else {
+                            savePartial(sessionId, contentOf(request), generation, state,
+                                    MessageStatus.INTERRUPTED);
+                        }
                     }
                 } finally {
+                    finished.set(true);
+                    ticker.close();
                     generations.end();
-                    emitter.complete();
+                    slots.end(generation);
+                    onComplete.run();
                 }
             });
         } catch (RuntimeException e) {
-            // Задача не принята исполнителем: счётчик не должен «залипнуть».
+            // Задача не принята исполнителем: слот не должен «залипнуть».
             generations.end();
+            slots.end(generation);
             throw e;
         }
-        return emitter;
+    }
+
+    /** Потребитель проверяет флаг отмены перед каждой записью в поток. */
+    private static EventSink guardedSink(GenerationRegistry.Generation generation,
+                                         EventSink raw) {
+        return (name, payload) -> {
+            if (generation.cancelled()) {
+                throw new GenerationCancelledException(generation.cancelReason());
+            }
+            try {
+                raw.send(name, payload);
+            } catch (IOException e) {
+                generation.cancel(REASON_CLIENT);
+                throw e;
+            } catch (RuntimeException e) {
+                // Закрытый эмиттер может бросить и unchecked-исключение.
+                generation.cancel(REASON_CLIENT);
+                throw new GenerationCancelledException(REASON_CLIENT, e);
+            }
+        };
+    }
+
+    /** Выполняет сам ход; {@code true}, если финальный ответ уже отправлен. */
+    private boolean runTurn(String id, MessageRequest request,
+                            GenerationRegistry.Generation generation, EventSink sink,
+                            PhaseTicker ticker, TurnState state) {
+        String content = contentOf(request);
+        String ragMode = request == null ? null : request.ragMode();
+        String ragStrategy = request == null ? null : request.ragStrategy();
+        boolean ragRequested = request != null && Boolean.TRUE.equals(request.rag());
+
+        Consumer<AgentEvent> plain = event -> {
+            checkCancelled(generation);
+            boolean firstToken = isFirstToken(event, generation);
+            observeEvent(event, generation, state);
+            if (firstToken) {
+                ticker.tokenSeen();
+            }
+            if (event instanceof AgentEvent.TurnFinished) {
+                // Последний такт фаз не должен опережать финальный ответ.
+                ticker.close();
+            }
+            sendEvent(sink, event);
+            if (event instanceof AgentEvent.TurnStarted) {
+                ticker.start();
+            }
+        };
+        // В RAG-пути сырой TurnFinished не уходит в SSE: финальный очищенный
+        // ответ отправляет контроллер после разбора.
+        Consumer<AgentEvent> wrapped = event -> {
+            checkCancelled(generation);
+            boolean firstToken = isFirstToken(event, generation);
+            observeEvent(event, generation, state);
+            if (firstToken) {
+                ticker.tokenSeen();
+            }
+            if (event instanceof AgentEvent.TurnFinished) {
+                return;
+            }
+            sendEvent(sink, event);
+            if (event instanceof AgentEvent.TurnStarted) {
+                ticker.start();
+            }
+        };
+
+        AgentSession session = conversations.find(id).orElse(null);
+        state.baseMessages = session == null ? -1 : session.messages().size();
+        boolean dialogue = session != null
+                && DIALOGUE_STRATEGY.equals(session.strategy());
+        if (ragRequested || dialogue) {
+            RagRun run = dialogue
+                    ? dialogueBlock(sink, session, content, ragMode, ragStrategy)
+                    : ragBlock(sink, content, ragMode, ragStrategy);
+            if (run == null) {
+                // rag_error уже отправлен: без RAG не отвечаем.
+                return false;
+            }
+            if (run.context().isEmpty() && !run.memoryAnswerRequired()) {
+                // Поиск не нашёл релевантных фрагментов: детерминированный
+                // отказ без вызова модели.
+                if (dialogue) {
+                    service.observe(id, content);
+                }
+                RagTurnResult fixed = service.sendFixed(id, content,
+                        RagPromptBuilder.THRESHOLD_REFUSAL, "threshold", event -> {
+                        });
+                emit(sink, "turn_started", Map.of("sessionId", id));
+                ticker.start();
+                emit(sink, "rag_evidence", fixed.answer());
+                ticker.close();
+                emitFinal(sink, fixed.turn().content());
+                state.finalSent.set(true);
+            } else {
+                RagTurnResult result = dialogue
+                        ? service.sendRag(id, content, run.restoredQuestion(),
+                                run.prompt(), run.context(),
+                                run.memoryAnswerRequired(), wrapped)
+                        : service.sendRag(id, content, run.prompt(), run.context(),
+                                wrapped);
+                emit(sink, "rag_evidence", result.answer());
+                ticker.close();
+                emitFinal(sink, result.turn().content());
+                state.finalSent.set(true);
+            }
+        } else {
+            service.send(id, content, plain);
+        }
+        return state.finalSent.get();
+    }
+
+    /** Потребитель событий: флаг отмены проверяется до любой обработки. */
+    private static void checkCancelled(GenerationRegistry.Generation generation) {
+        if (generation.cancelled()) {
+            throw new GenerationCancelledException(generation.cancelReason());
+        }
+    }
+
+    /** Первый токен ответа или рассуждения: фаза GENERATING нужна сразу. */
+    private static boolean isFirstToken(AgentEvent event,
+                                        GenerationRegistry.Generation generation) {
+        return (event instanceof AgentEvent.ModelDelta
+                || event instanceof AgentEvent.ReasoningDelta)
+                && !generation.generating();
+    }
+
+    /** Копит текст ответа и отмечает служебные события хода. */
+    private static void observeEvent(AgentEvent event,
+                                     GenerationRegistry.Generation generation,
+                                     TurnState state) {
+        if (event instanceof AgentEvent.ModelDelta delta) {
+            generation.append(delta.text());
+        } else if (event instanceof AgentEvent.ReasoningDelta) {
+            generation.markGenerating();
+        } else if (event instanceof AgentEvent.TurnFinished) {
+            state.finalSent.set(true);
+        } else if (event instanceof AgentEvent.AgentError) {
+            state.errorSent.set(true);
+        }
+    }
+
+    /** Отправляет событие отмены и больше ничего не пишет в эмиттер. */
+    private void emitCancelled(EventSink raw, GenerationRegistry.Generation generation,
+                               String reason) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("reason", reason == null ? REASON_CLIENT : reason);
+        payload.put("content", generation.text());
+        payload.put("durationMs", generation.elapsedMs());
+        payload.put("model", generation.model());
+        try {
+            raw.send("cancelled", payload);
+        } catch (IOException | RuntimeException ignored) {
+            // Клиент уже отключён: запись в эмиттер игнорируется.
+        }
+    }
+
+    /** Возвращает статус сообщения по причине отмены. */
+    private static MessageStatus cancelledStatus(String reason) {
+        return REASON_CLIENT.equals(reason)
+                ? MessageStatus.CANCELLED_CLIENT : MessageStatus.CANCELLED_USER;
+    }
+
+    /**
+     * Сохраняет частичный ответ в сессию: сообщение пользователя (если ещё не
+     * сохранено) и ответ с накопленным текстом и статусом. Пустой текст тоже
+     * сохраняется — как пометка-статус.
+     */
+    private void savePartial(String sessionId, String content,
+                             GenerationRegistry.Generation generation,
+                             TurnState state, MessageStatus status) {
+        try {
+            AgentSession session = conversations.find(sessionId).orElse(null);
+            if (session == null) {
+                return;
+            }
+            if (state.baseMessages >= 0
+                    && session.messages().size() > state.baseMessages) {
+                // Ход уже сохранён обычным путём: второй раз не пишем.
+                return;
+            }
+            Instant now = Instant.now();
+            List<AgentMessage> messages = new ArrayList<>(session.messages());
+            if (content != null && !content.isBlank()) {
+                boolean alreadySaved = !messages.isEmpty()
+                        && messages.get(messages.size() - 1).role() == Role.USER
+                        && content.equals(messages.get(messages.size() - 1).content());
+                if (!alreadySaved) {
+                    messages.add(new AgentMessage(UUID.randomUUID().toString(), Role.USER,
+                            content, List.of(), null, null, null, now));
+                }
+            }
+            messages.add(new AgentMessage(UUID.randomUUID().toString(), Role.ASSISTANT,
+                    generation.text(), List.of(), null, null, null, now, status));
+            String title = session.messages().isEmpty() && "Новый чат".equals(session.title())
+                    ? titleFrom(content) : session.title();
+            AgentSession updated = new AgentSession(
+                    session.id(), title, session.mode(), session.modelId(),
+                    session.strategy(), messages, session.facts(), session.summary(),
+                    session.summaryThrough(), session.limits(), session.createdAt(), now);
+            conversations.save(updated);
+        } catch (RuntimeException ignored) {
+            // История не должна ронять уже остановленный ход.
+        }
+    }
+
+    private static String titleFrom(String content) {
+        String value = content == null ? "" : content.replaceAll("\\s+", " ").strip();
+        if (value.isBlank()) {
+            return "Новый чат";
+        }
+        return value.length() <= 60 ? value : value.substring(0, 60) + "…";
+    }
+
+    private static String contentOf(MessageRequest request) {
+        return request == null ? null : request.content();
+    }
+
+    /** Провайдер активной модели: у облака фаза загрузки не показывается. */
+    private String provider() {
+        try {
+            String value = model.descriptor().provider();
+            return value == null || value.isBlank() ? "ollama" : value;
+        } catch (RuntimeException e) {
+            return "ollama";
+        }
+    }
+
+    private String modelId() {
+        try {
+            return model.descriptor().id();
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** Клиент отключился до завершения хода: отмена с причиной client. */
+    private static void clientGone(GenerationRegistry.Generation generation,
+                                   AtomicBoolean finished) {
+        if (!finished.get()) {
+            generation.cancel(REASON_CLIENT);
+        }
+    }
+
+    /** Payload {@code agent_error}: человеческий текст, код и признак повтора. */
+    private static Map<String, Object> errorPayload(RuntimeException e) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("message", message(e));
+        if (e instanceof ru.pyshkov.huginn.agent.model.ModelException failure) {
+            payload.put("code", failure.code().name());
+            payload.put("retryable", failure.retryable());
+        } else {
+            payload.put("code", null);
+            payload.put("retryable", false);
+        }
+        return payload;
     }
 
     /** Стратегия структурной нарезки. */
@@ -167,19 +510,19 @@ public class ChatController {
      *
      * @return параметры поиска или {@code null}, если отправлен {@code rag_error}
      */
-    private SearchSetup searchSetup(SseEmitter emitter, String ragMode, String ragStrategy,
+    private SearchSetup searchSetup(EventSink sink, String ragMode, String ragStrategy,
                                     RagConfig config) {
         SearchMode mode;
         try {
             mode = ragMode == null ? SearchMode.FULL : SearchMode.fromId(ragMode);
         } catch (IllegalArgumentException e) {
-            emit(emitter, "rag_error", Map.of("message", message(e)));
+            emit(sink, "rag_error", Map.of("message", message(e)));
             return null;
         }
         String rawStrategy = ragStrategy == null ? config.strategy() : ragStrategy;
         String strategy = rawStrategy == null ? "" : rawStrategy.strip();
         if (!STRATEGY_STRUCTURAL.equals(strategy) && !STRATEGY_FIXED.equals(strategy)) {
-            emit(emitter, "rag_error", Map.of("message", "Неизвестная нарезка RAG: "
+            emit(sink, "rag_error", Map.of("message", "Неизвестная нарезка RAG: "
                     + (strategy.isBlank() ? "пусто" : strategy)
                     + ". Допустимые: structural, fixed"));
             return null;
@@ -197,17 +540,17 @@ public class ChatController {
      * @return промпт, полные найденные чанки и payload трассы или {@code null},
      *         если отправлен {@code rag_error} и отвечать без RAG нельзя
      */
-    private RagRun ragBlock(SseEmitter emitter, String content, String ragMode,
+    private RagRun ragBlock(EventSink sink, String content, String ragMode,
                             String ragStrategy) {
         RagConfig config = rag.config();
         RagSearchPipeline pipeline = rag.pipeline();
         if (pipeline == null) {
             String reason = config == null ? null : config.disabledReason();
-            emit(emitter, "rag_error", Map.of("message", "RAG-поиск недоступен"
+            emit(sink, "rag_error", Map.of("message", "RAG-поиск недоступен"
                     + (reason == null || reason.isBlank() ? "" : ": " + reason)));
             return null;
         }
-        SearchSetup setup = searchSetup(emitter, ragMode, ragStrategy, config);
+        SearchSetup setup = searchSetup(sink, ragMode, ragStrategy, config);
         if (setup == null) {
             return null;
         }
@@ -219,14 +562,14 @@ public class ChatController {
             result = pipeline.search(prepared, setup.mode(), setup.strategy(),
                     setup.collection());
         } catch (RuntimeException e) {
-            emit(emitter, "rag_error", Map.of("message",
+            emit(sink, "rag_error", Map.of("message",
                     "RAG-поиск не удался: " + message(e)));
             return null;
         }
 
         Map<String, Object> ragPayload = payload(prepared, result, setup.mode(),
                 setup.strategy(), setup.collection(), false);
-        emit(emitter, "rag_context", ragPayload);
+        emit(sink, "rag_context", ragPayload);
         String prompt = new RagPromptBuilder().withCitations(result.context());
         return new RagRun(prompt, result.context(), ragPayload, false, null);
     }
@@ -244,17 +587,17 @@ public class ChatController {
      * @return промпт, найденные чанки, payload и требование ответа из памяти
      *         или {@code null}, если отправлен {@code rag_error}
      */
-    private RagRun dialogueBlock(SseEmitter emitter, AgentSession session, String content,
+    private RagRun dialogueBlock(EventSink sink, AgentSession session, String content,
                                  String ragMode, String ragStrategy) {
         RagConfig config = rag.config();
         RagSearchPipeline pipeline = rag.pipeline();
         if (pipeline == null) {
             String reason = config == null ? null : config.disabledReason();
-            emit(emitter, "rag_error", Map.of("message", "RAG-поиск недоступен"
+            emit(sink, "rag_error", Map.of("message", "RAG-поиск недоступен"
                     + (reason == null || reason.isBlank() ? "" : ": " + reason)));
             return null;
         }
-        SearchSetup setup = searchSetup(emitter, ragMode, ragStrategy, config);
+        SearchSetup setup = searchSetup(sink, ragMode, ragStrategy, config);
         if (setup == null) {
             return null;
         }
@@ -276,7 +619,7 @@ public class ChatController {
                         setup.strategy(), setup.collection());
             }
         } catch (RuntimeException e) {
-            emit(emitter, "rag_error", Map.of("message",
+            emit(sink, "rag_error", Map.of("message",
                     "RAG-поиск не удался: " + message(e)));
             return null;
         }
@@ -285,8 +628,8 @@ public class ChatController {
         boolean memoryOnly = result.context().isEmpty() && memoryQuestion && memoryPresent;
         Map<String, Object> ragPayload = payload(prepared, result, setup.mode(),
                 setup.strategy(), setup.collection(), memoryOnly);
-        emit(emitter, "rag_context", ragPayload);
-        emit(emitter, "rag_restore", restorePayload(content, restored, rawResult, result));
+        emit(sink, "rag_context", ragPayload);
+        emit(sink, "rag_restore", restorePayload(content, restored, rawResult, result));
 
         boolean memoryAnswerRequired = memoryQuestion && memoryPresent;
         RagPromptBuilder prompts = new RagPromptBuilder();
@@ -315,8 +658,8 @@ public class ChatController {
     }
 
     /** Отправляет очищенный ответ как {@code final}. */
-    private void emitFinal(SseEmitter emitter, String content) {
-        send(emitter, new AgentEvent.TurnFinished(content == null ? "" : content));
+    private void emitFinal(EventSink sink, String content) {
+        sendEvent(sink, new AgentEvent.TurnFinished(content == null ? "" : content));
     }
 
     /**
@@ -429,11 +772,12 @@ public class ChatController {
         return top;
     }
 
-    private void emit(SseEmitter emitter, String name, Object payload) {
+    /** Пишет событие в поток; обрыв записи означает закрытую вкладку. */
+    private void emit(EventSink sink, String name, Object payload) {
         try {
-            emitter.send(SseEmitter.event().name(name).data(json.writeValueAsString(payload)));
+            sink.send(name, payload);
         } catch (IOException e) {
-            throw new RuntimeException("SSE client disconnected", e);
+            throw new GenerationCancelledException(REASON_CLIENT, e);
         }
     }
 
@@ -442,138 +786,156 @@ public class ChatController {
         return text == null || text.isBlank() ? e.getClass().getSimpleName() : text;
     }
 
-    private void send(SseEmitter emitter, AgentEvent event) {
-        try {
-            Map<String, Object> data = new LinkedHashMap<>();
-            String name;
-            switch (event) {
-                case AgentEvent.TurnStarted started -> {
-                    name = "turn_started";
-                    data.put("sessionId", started.sessionId());
-                }
-                case AgentEvent.ReasoningDelta delta -> {
-                    name = "reasoning";
-                    data.put("text", delta.text());
-                }
-                case AgentEvent.ModelDelta delta -> {
-                    name = "model_delta";
-                    data.put("text", delta.text());
-                }
-                case AgentEvent.ToolCallRequested call -> {
-                    name = "tool_call";
-                    data.put("id", call.call().id());
-                    data.put("name", call.call().name());
-                    data.put("arguments", call.call().arguments());
-                }
-                case AgentEvent.ToolResultReady result -> {
-                    name = "tool_result";
-                    data.put("id", result.result().toolCallId());
-                    data.put("name", result.result().toolName());
-                    data.put("content", result.result().content());
-                    data.put("error", result.result().error());
-                }
-                case AgentEvent.ContextWarning warning -> {
-                    name = "context_warning";
-                    data.put("estimatedTokens", warning.estimatedTokens());
-                    data.put("limit", warning.limit());
-                }
-                case AgentEvent.SummaryUpdated summary -> {
-                    name = "summary_updated";
-                    data.put("from", summary.from());
-                    data.put("through", summary.through());
-                    data.put("summaryTokens", summary.summaryTokens());
-                    data.put("summary", summary.summary());
-                }
-                case AgentEvent.SummaryWarning warning -> {
-                    name = "summary_warning";
-                    data.put("message", warning.message());
-                }
-                case AgentEvent.FactsUpdated facts -> {
-                    name = "facts_updated";
-                    data.put("count", facts.count());
-                    data.put("facts", facts.facts());
-                }
-                case AgentEvent.FactsWarning warning -> {
-                    name = "facts_warning";
-                    data.put("message", warning.message());
-                }
-                case AgentEvent.AuxiliaryUsage aux -> {
-                    name = "aux_usage";
-                    data.put("purpose", aux.purpose());
-                    data.put("promptTokens", aux.usage().promptTokens());
-                    data.put("completionTokens", aux.usage().completionTokens());
-                    data.put("totalTokens", aux.usage().totalTokens());
-                }
-                case AgentEvent.UsageUpdated usage -> {
-                    name = "usage";
-                    data.put("promptTokens", usage.usage().promptTokens());
-                    data.put("completionTokens", usage.usage().completionTokens());
-                    data.put("totalTokens", usage.usage().totalTokens());
-                    data.put("durationMs", usage.usage().durationMs());
-                    data.put("tokensPerSecond", usage.usage().tokensPerSecond());
-                    data.put("cachedTokens", usage.usage().cachedTokens());
-                    Integer prompt = usage.usage().promptTokens();
-                    Integer cached = usage.usage().cachedTokens();
-                    data.put("cacheHitPercent", prompt == null || prompt == 0 || cached == null
-                            ? null : Math.round(1000.0 * cached / prompt) / 10.0);
-                    // Метрики генерации: только когда провайдер их сообщил.
-                    ModelMetrics metrics = usage.usage().metrics();
-                    if (metrics != null) {
-                        data.put("model", metrics.model());
-                        data.put("loadMs", metrics.loadMs());
-                        data.put("firstTokenMs", metrics.firstTokenMs());
-                        data.put("promptEvalMs", metrics.promptEvalMs());
-                        data.put("evalMs", metrics.evalMs());
-                        data.put("numCtx", metrics.numCtx());
-                        data.put("keepAlive", metrics.keepAlive());
-                    }
-                }
-                case AgentEvent.PipelineUpdated updated -> {
-                    name = "pipeline";
-                    var state = updated.state();
-                    data.put("processId", state.processId());
-                    data.put("title", state.title());
-                    data.put("state", state.state());
-                    data.put("line", state.line());
-                    List<Map<String, Object>> steps = new ArrayList<>();
-                    for (var step : state.steps()) {
-                        Map<String, Object> item = new LinkedHashMap<>();
-                        item.put("index", step.index());
-                        item.put("tool", step.tool());
-                        item.put("status", step.status());
-                        item.put("canProceed", step.canProceed());
-                        item.put("comment", step.comment());
-                        item.put("durationMs", step.durationMs());
-                        steps.add(item);
-                    }
-                    data.put("steps", steps);
-                }
-                case AgentEvent.InvariantBlocked blocked -> {
-                    name = "invariant_blocked";
-                    data.put("titles", blocked.titles());
-                    data.put("count", blocked.count());
-                }
-                case AgentEvent.MemoryChanged changed -> {
-                    name = "memory_changed";
-                    data.put("key", changed.key());
-                    data.put("action", changed.action());
-                    data.put("oldValue", changed.oldValue());
-                    data.put("newValue", changed.newValue());
-                }
-                case AgentEvent.TurnFinished finished -> {
-                    name = "final";
-                    data.put("content", finished.content());
-                    data.put("model", model.descriptor().id());
-                }
-                case AgentEvent.AgentError error -> {
-                    name = "agent_error";
-                    data.put("message", error.message());
+    private void sendEvent(EventSink sink, AgentEvent event) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        String name = eventName(event, data);
+        emit(sink, name, data);
+    }
+
+    /** Имя SSE-события и его payload. Имена прежние, поля только добавляются. */
+    private String eventName(AgentEvent event, Map<String, Object> data) {
+        String name;
+        switch (event) {
+            case AgentEvent.TurnStarted started -> {
+                name = "turn_started";
+                data.put("sessionId", started.sessionId());
+            }
+            case AgentEvent.ReasoningDelta delta -> {
+                name = "reasoning";
+                data.put("text", delta.text());
+            }
+            case AgentEvent.ModelDelta delta -> {
+                name = "model_delta";
+                data.put("text", delta.text());
+            }
+            case AgentEvent.ToolCallRequested call -> {
+                name = "tool_call";
+                data.put("id", call.call().id());
+                data.put("name", call.call().name());
+                data.put("arguments", call.call().arguments());
+            }
+            case AgentEvent.ToolResultReady result -> {
+                name = "tool_result";
+                data.put("id", result.result().toolCallId());
+                data.put("name", result.result().toolName());
+                data.put("content", result.result().content());
+                data.put("error", result.result().error());
+            }
+            case AgentEvent.ContextWarning warning -> {
+                name = "context_warning";
+                data.put("estimatedTokens", warning.estimatedTokens());
+                data.put("limit", warning.limit());
+            }
+            case AgentEvent.SummaryUpdated summary -> {
+                name = "summary_updated";
+                data.put("from", summary.from());
+                data.put("through", summary.through());
+                data.put("summaryTokens", summary.summaryTokens());
+                data.put("summary", summary.summary());
+            }
+            case AgentEvent.SummaryWarning warning -> {
+                name = "summary_warning";
+                data.put("message", warning.message());
+            }
+            case AgentEvent.FactsUpdated facts -> {
+                name = "facts_updated";
+                data.put("count", facts.count());
+                data.put("facts", facts.facts());
+            }
+            case AgentEvent.FactsWarning warning -> {
+                name = "facts_warning";
+                data.put("message", warning.message());
+            }
+            case AgentEvent.AuxiliaryUsage aux -> {
+                name = "aux_usage";
+                data.put("purpose", aux.purpose());
+                data.put("promptTokens", aux.usage().promptTokens());
+                data.put("completionTokens", aux.usage().completionTokens());
+                data.put("totalTokens", aux.usage().totalTokens());
+            }
+            case AgentEvent.UsageUpdated usage -> {
+                name = "usage";
+                data.put("promptTokens", usage.usage().promptTokens());
+                data.put("completionTokens", usage.usage().completionTokens());
+                data.put("totalTokens", usage.usage().totalTokens());
+                data.put("durationMs", usage.usage().durationMs());
+                data.put("tokensPerSecond", usage.usage().tokensPerSecond());
+                data.put("cachedTokens", usage.usage().cachedTokens());
+                Integer prompt = usage.usage().promptTokens();
+                Integer cached = usage.usage().cachedTokens();
+                data.put("cacheHitPercent", prompt == null || prompt == 0 || cached == null
+                        ? null : Math.round(1000.0 * cached / prompt) / 10.0);
+                // Метрики генерации: только когда провайдер их сообщил.
+                ModelMetrics metrics = usage.usage().metrics();
+                if (metrics != null) {
+                    data.put("model", metrics.model());
+                    data.put("loadMs", metrics.loadMs());
+                    data.put("firstTokenMs", metrics.firstTokenMs());
+                    data.put("promptEvalMs", metrics.promptEvalMs());
+                    data.put("evalMs", metrics.evalMs());
+                    data.put("numCtx", metrics.numCtx());
+                    data.put("keepAlive", metrics.keepAlive());
                 }
             }
-            emitter.send(SseEmitter.event().name(name).data(json.writeValueAsString(data)));
-        } catch (IOException e) {
-            throw new RuntimeException("SSE client disconnected", e);
+            case AgentEvent.PipelineUpdated updated -> {
+                name = "pipeline";
+                var state = updated.state();
+                data.put("processId", state.processId());
+                data.put("title", state.title());
+                data.put("state", state.state());
+                data.put("line", state.line());
+                List<Map<String, Object>> steps = new ArrayList<>();
+                for (var step : state.steps()) {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("index", step.index());
+                    item.put("tool", step.tool());
+                    item.put("status", step.status());
+                    item.put("canProceed", step.canProceed());
+                    item.put("comment", step.comment());
+                    item.put("durationMs", step.durationMs());
+                    steps.add(item);
+                }
+                data.put("steps", steps);
+            }
+            case AgentEvent.InvariantBlocked blocked -> {
+                name = "invariant_blocked";
+                data.put("titles", blocked.titles());
+                data.put("count", blocked.count());
+            }
+            case AgentEvent.MemoryChanged changed -> {
+                name = "memory_changed";
+                data.put("key", changed.key());
+                data.put("action", changed.action());
+                data.put("oldValue", changed.oldValue());
+                data.put("newValue", changed.newValue());
+            }
+            case AgentEvent.TurnFinished finished -> {
+                name = "final";
+                data.put("content", finished.content());
+                data.put("model", modelId());
+            }
+            case AgentEvent.AgentError error -> {
+                name = "agent_error";
+                data.put("message", error.message());
+                data.put("code", error.code());
+                data.put("retryable", retryable(error.code()));
+            }
         }
+        return name;
+    }
+
+    /** Повтор без действий пользователя имеет смысл для сетевых отказов. */
+    private static boolean retryable(String code) {
+        return "STREAM_BROKEN".equals(code) || "TIMEOUT".equals(code)
+                || "UNREACHABLE".equals(code);
+    }
+
+    /** Состояние хода: отправлен ли финал и был ли уже agent_error. */
+    private static final class TurnState {
+        private final AtomicBoolean finalSent = new AtomicBoolean(false);
+        private final AtomicBoolean errorSent = new AtomicBoolean(false);
+        /** Сколько сообщений было в сессии до хода: по нему видно обычное сохранение. */
+        private volatile int baseMessages = -1;
     }
 
     /**
@@ -586,8 +948,18 @@ public class ChatController {
      *                    {@code null} — {@code full}
      * @param ragStrategy нарезка {@code structural} или {@code fixed};
      *                    {@code null} — стратегия из конфига
+     * @param requestId   идентификатор запроса клиента для отмены;
+     *                    {@code null} — сгенерировать на сервере
      */
     public record MessageRequest(String content, Boolean rag, String ragMode,
-                                 String ragStrategy) {
+                                 String ragStrategy, String requestId) {
+    }
+
+    /**
+     * Тело запроса отмены.
+     *
+     * @param reason причина: {@code user} (по умолчанию) или {@code client}
+     */
+    public record CancelRequest(String reason) {
     }
 }

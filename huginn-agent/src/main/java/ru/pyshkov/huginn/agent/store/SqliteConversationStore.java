@@ -7,6 +7,7 @@ import ru.pyshkov.huginn.core.AgentLimits;
 import ru.pyshkov.huginn.core.AgentMessage;
 import ru.pyshkov.huginn.core.AgentSession;
 import ru.pyshkov.huginn.core.ConversationStore;
+import ru.pyshkov.huginn.core.MessageStatus;
 import ru.pyshkov.huginn.core.Mode;
 import ru.pyshkov.huginn.core.Role;
 import ru.pyshkov.huginn.core.SessionSummary;
@@ -162,8 +163,9 @@ public final class SqliteConversationStore implements ConversationStore {
     private void insertMessages(Connection c, AgentSession session) throws SQLException {
         try (PreparedStatement message = c.prepareStatement("""
                 INSERT INTO messages
-                    (id, session_id, seq, role, content, tool_call_id, tool_name, usage_json, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (id, session_id, seq, role, content, tool_call_id, tool_name, usage_json,
+                     created_at, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """);
              PreparedStatement call = c.prepareStatement("""
                 INSERT INTO tool_calls (message_id, seq, id, name, arguments_json)
@@ -181,6 +183,7 @@ public final class SqliteConversationStore implements ConversationStore {
                 message.setString(7, m.toolName());
                 message.setString(8, usageJson(m.usage()));
                 message.setString(9, m.createdAt().toString());
+                message.setString(10, m.status() == null ? null : m.status().name());
                 message.executeUpdate();
 
                 int j = 0;
@@ -233,7 +236,8 @@ public final class SqliteConversationStore implements ConversationStore {
     private List<AgentMessage> readMessages(Connection c, String sessionId) throws SQLException {
         List<AgentMessage> messages = new ArrayList<>();
         try (PreparedStatement ps = c.prepareStatement("""
-                SELECT id, role, content, tool_call_id, tool_name, usage_json, created_at
+                SELECT id, role, content, tool_call_id, tool_name, usage_json, created_at,
+                       status
                 FROM messages WHERE session_id = ? ORDER BY seq
                 """)) {
             ps.setString(1, sessionId);
@@ -248,7 +252,8 @@ public final class SqliteConversationStore implements ConversationStore {
                             rs.getString("tool_call_id"),
                             rs.getString("tool_name"),
                             readUsage(rs.getString("usage_json")),
-                            Instant.parse(rs.getString("created_at"))
+                            Instant.parse(rs.getString("created_at")),
+                            readStatus(rs.getString("status"))
                     ));
                 }
             }
@@ -324,6 +329,7 @@ public final class SqliteConversationStore implements ConversationStore {
                         tool_name TEXT,
                         usage_json TEXT,
                         created_at TEXT NOT NULL,
+                        status TEXT,
                         FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE
                     )
                     """);
@@ -344,6 +350,11 @@ public final class SqliteConversationStore implements ConversationStore {
                 // The column already exists on new databases.
             }
             try {
+                st.execute("ALTER TABLE messages ADD COLUMN status TEXT");
+            } catch (SQLException ignored) {
+                // The column already exists on new databases.
+            }
+            try {
                 st.execute("ALTER TABLE sessions ADD COLUMN summary_through INTEGER NOT NULL DEFAULT 0");
             } catch (SQLException ignored) {
                 // The column already exists on new databases.
@@ -360,6 +371,19 @@ public final class SqliteConversationStore implements ConversationStore {
             st.execute("PRAGMA foreign_keys = ON");
         }
         return c;
+    }
+
+    /** Статус отменённого или прерванного сообщения; {@code null} — обычное. */
+    private static MessageStatus readStatus(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return MessageStatus.valueOf(value);
+        } catch (IllegalArgumentException e) {
+            // Неизвестное значение из старой базы не должно ломать историю.
+            return null;
+        }
     }
 
     private static String usageJson(Usage usage) {

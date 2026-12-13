@@ -5,7 +5,9 @@ import ru.pyshkov.huginn.agent.catalog.ToolBinding;
 import ru.pyshkov.huginn.agent.catalog.ToolCatalog;
 import ru.pyshkov.huginn.agent.catalog.ToolInvoker;
 import ru.pyshkov.huginn.agent.pipeline.PipelineDefinition;
+import ru.pyshkov.huginn.agent.model.ModelException;
 import ru.pyshkov.huginn.agent.pipeline.PipelineStep;
+import ru.pyshkov.huginn.core.GenerationCancelledException;
 import ru.pyshkov.huginn.agent.pipeline.PipelineTurn;
 import ru.pyshkov.huginn.core.AgentEvent;
 import ru.pyshkov.huginn.core.AgentMessage;
@@ -346,8 +348,11 @@ public final class DefaultAgentRuntime implements AgentRuntime {
                 ChatResult result;
                 try {
                     result = model.chat(command, events);
+                } catch (GenerationCancelledException e) {
+                    // Отмена — не ошибка модели: agent_error не отправляем.
+                    throw e;
                 } catch (RuntimeException e) {
-                    events.accept(new AgentEvent.AgentError(e.getMessage()));
+                    events.accept(new AgentEvent.AgentError(e.getMessage(), failureCode(e)));
                     throw e;
                 }
 
@@ -610,4 +615,11 @@ public final class DefaultAgentRuntime implements AgentRuntime {
         }
         return a + b;
     }
+
+    /** Код отказа модели для SSE-события {@code agent_error}; иначе {@code null}. */
+    private static String failureCode(RuntimeException e) {
+        return e instanceof ModelException model && model.code() != null
+                ? model.code().name() : null;
+    }
+
 }

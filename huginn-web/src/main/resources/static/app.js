@@ -8,6 +8,11 @@ const state = {
   sessions: [],
   current: null,
   streaming: false,
+  requestId: null,
+  requestSessionId: null,
+  cancelRequested: false,
+  phaseLoading: false,
+  llmPhase: null,
   sources: {},
   mcp: null,
   feed: [],
@@ -133,6 +138,18 @@ function renderLlmState() {
   if (currentMode() === 'API') {
     dot.className = 'llm-dot cloud';
     text.textContent = 'облако';
+    return;
+  }
+  if (state.phaseLoading) {
+    // Пока модель грузится в память, состояние важнее последнего опроса.
+    dot.className = 'llm-dot loading';
+    text.textContent = 'загружается…';
+    return;
+  }
+  if (state.llmPhase && state.llmPhase !== 'LOADING') {
+    // Фаза уже не загрузка: модель в памяти, даже если опрос ещё не пришёл.
+    dot.className = 'llm-dot ok';
+    text.textContent = 'загружена';
     return;
   }
   if (!state.models) {
@@ -411,6 +428,7 @@ function renderSessions() {
 }
 
 async function createSession() {
+  if (state.streaming) await cancelActiveTurn();
   const session = await api('/api/sessions', {
     method: 'POST',
     body: JSON.stringify({
@@ -437,6 +455,7 @@ async function deleteSession(id) {
 }
 
 async function openSession(id) {
+  if (state.streaming) await cancelActiveTurn();
   state.current = await api(`/api/sessions/${id}`);
   state.currentStrategy = normalizeStrategy(state.current?.strategy);
   state.taskMemory = null;
@@ -458,8 +477,9 @@ async function openSession(id) {
   $('chat-subtitle').textContent =
     `${state.current.mode.toLowerCase()} · ${state.current.modelId}`;
   const compatible = isCompatible(state.current);
-  $('message-input').disabled = !compatible;
-  $('send-button').disabled = !compatible;
+  const busy = state.streaming;
+  $('message-input').disabled = !compatible || busy;
+  $('send-button').disabled = !compatible || busy;
   if (!compatible) {
     $('chat-subtitle').textContent =
       `чат создан с ${state.current.modelId} · текущая модель ${state.config?.model || '—'}`;
@@ -517,6 +537,147 @@ function modelBadge(model) {
   return badge;
 }
 
+/** Тексты фаз жизненного цикла модели. */
+const PHASE_TEXT = {
+  LOADING: 'Загружаю модель в память…',
+  PROMPT: 'Обрабатываю промпт…',
+  GENERATING: 'Генерирую…'
+};
+
+/** Тексты бейджей статуса сохранённого сообщения. */
+const STATUS_LABELS = {
+  CANCELLED_USER: 'остановлено · пользователь',
+  CANCELLED_CLIENT: 'остановлено · вкладка закрыта',
+  INTERRUPTED: 'прервано · ошибка'
+};
+
+function statusLabel(status) {
+  return status ? (STATUS_LABELS[status] || '') : '';
+}
+
+/** Бейдж статуса для остановленного или прерванного ответа. */
+function messageStatusBadge(status) {
+  const label = statusLabel(status);
+  if (!label) return null;
+  const badge = document.createElement('div');
+  badge.className = 'message-status';
+  badge.setAttribute('data-testid', 'message-status');
+  badge.textContent = label;
+  return badge;
+}
+
+/** Короткое уведомление над композером: не красная ошибка. */
+function showChatNotice(text) {
+  const notice = $('chat-notice');
+  if (!notice) return;
+  notice.textContent = text || '';
+  notice.classList.toggle('hidden', !text);
+}
+
+function hideChatNotice() {
+  const notice = $('chat-notice');
+  if (!notice) return;
+  notice.textContent = '';
+  notice.classList.add('hidden');
+}
+
+/** Автоскролл не чаще одного кадра: без «дёрганья». */
+let scrollPending = false;
+
+function scheduleScroll() {
+  if (scrollPending) return;
+  scrollPending = true;
+  requestAnimationFrame(() => {
+    scrollPending = false;
+    const box = $('messages');
+    if (box) box.scrollTop = box.scrollHeight;
+  });
+}
+
+/** Дописывает часть ответа в текущий пузырь и включает каретку. */
+function appendAssistantText(live, text) {
+  const delta = String(text == null ? '' : text);
+  if (!delta) return;
+  if (live.placeholder) {
+    live.text.textContent = '';
+    live.placeholder = false;
+  }
+  live.text.classList.add('streaming');
+  live.text.textContent += delta;
+  scheduleScroll();
+}
+
+/** Строка фазы под ответом: спиннер, текст и счётчик секунд. */
+function updatePhaseLine(live, payload) {
+  if (!live.phase) return;
+  const phase = String(payload.phase || '');
+  const seconds = Number(payload.phaseElapsedMs || 0) / 1000;
+  const counter = Number.isFinite(seconds) && seconds >= 0
+    ? seconds.toFixed(1).replace('.', ',') + ' с' : '';
+  live.phase.classList.remove('hidden');
+  live.phase.dataset.phase = phase;
+  live.phaseText.textContent = (PHASE_TEXT[phase] || phase || 'Работаю…')
+    + (counter ? ' ' + counter : '');
+  state.llmPhase = phase || null;
+  state.phaseLoading = phase === 'LOADING';
+  renderLlmState();
+  scheduleScroll();
+}
+
+function hidePhaseLine(live) {
+  if (live && live.phase) live.phase.classList.add('hidden');
+  state.phaseLoading = false;
+  state.llmPhase = null;
+  renderLlmState();
+}
+
+/** Строка причины под текстом ответа при ошибке. */
+function messageReason(live, text) {
+  let node = live.el.querySelector('.message-reason');
+  if (!node) {
+    node = document.createElement('div');
+    node.className = 'message-reason';
+    node.setAttribute('data-testid', 'message-reason');
+    live.el.insertBefore(node, live.time);
+  }
+  node.textContent = text || '';
+}
+
+/** Кнопка «Стоп» видна только во время генерации. */
+function setStopVisible(visible) {
+  const button = $('stop-button');
+  if (!button) return;
+  button.classList.toggle('hidden', !visible);
+  if (visible) button.disabled = false;
+}
+
+/**
+ * Отменяет активный ход по сохранённым sessionId/requestId. Сессия хода может
+ * отличаться от открытой: пользователь мог переключить чат во время генерации.
+ */
+async function cancelActiveTurn() {
+  if (!state.streaming || !state.requestId || !state.requestSessionId) return;
+  if (state.cancelRequested) return;
+  state.cancelRequested = true;
+  try {
+    await fetch(`/api/sessions/${state.requestSessionId}/messages/${state.requestId}/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'user' })
+    });
+  } catch (e) {
+    /* Ждём события cancelled/final/agent_error: кнопка уже заблокирована. */
+  }
+}
+
+async function stopGeneration() {
+  if (!state.streaming || !state.requestId || !state.requestSessionId) return;
+  if (state.cancelRequested) return;
+  const button = $('stop-button');
+  if (button) button.disabled = true;
+  await cancelActiveTurn();
+}
+
 function assistantBubble(text, createdAt, model) {
   const el = document.createElement('div');
   el.className = 'message assistant';
@@ -533,9 +694,21 @@ function assistantBubble(text, createdAt, model) {
 function createLiveAssistant() {
   const el = document.createElement('div');
   el.className = 'message assistant';
-  el.innerHTML = `<div class="bubble"></div><div class="message-time">${messageTime()}</div>`;
+  el.setAttribute('data-testid', 'live-answer');
+  el.innerHTML = `<div class="bubble"></div>
+    <div class="phase-line hidden" data-testid="phase-line">
+      <span class="phase-spinner"></span><span class="phase-text"></span>
+    </div>
+    <div class="message-time">${messageTime()}</div>`;
   $('messages').appendChild(el);
-  return { el, text: el.querySelector('.bubble'), time: el.querySelector('.message-time') };
+  return {
+    el,
+    text: el.querySelector('.bubble'),
+    phase: el.querySelector('.phase-line'),
+    phaseText: el.querySelector('.phase-text'),
+    time: el.querySelector('.message-time'),
+    placeholder: false
+  };
 }
 
 function renderMessages() {
@@ -557,9 +730,13 @@ function renderMessages() {
     } else if (message.role === 'ASSISTANT') {
       (message.toolCalls || []).forEach(call =>
         toolCardElement(call.id, call.name, call.arguments));
-      if (message.content && message.content.trim()) {
-        box.appendChild(assistantBubble(message.content, message.createdAt,
-          message.usage?.metrics?.model));
+      if ((message.content && message.content.trim()) || message.status) {
+        const bubble = assistantBubble(message.content, message.createdAt,
+          message.usage?.metrics?.model);
+        const badge = messageStatusBadge(message.status);
+        if (badge) bubble.insertBefore(badge, bubble.querySelector('.message-time'));
+        if (message.status === 'INTERRUPTED') bubble.classList.add('message-error');
+        box.appendChild(bubble);
       }
     } else if (message.role === 'TOOL') {
       const card = state.toolCards.get(message.toolCallId);
@@ -608,8 +785,13 @@ function appendActivity(text) {
 
 function finishActivity(error) {
   $('activity-dot').className = error ? 'activity-dot error' : 'activity-dot done';
-  if (error && !activityReasoning) {
-    $('activity-preview').textContent = 'Ошибка';
+  if (!activityReasoning) {
+    // Рассуждений не было: панель не должна выглядеть работающей.
+    $('activity').classList.add('hidden');
+    $('activity').classList.remove('open');
+    $('activity-toggle').textContent = '▸ Рассуждение';
+    $('activity-preview').textContent = '';
+    $('activity-text').textContent = '';
   }
 }
 
@@ -1723,29 +1905,40 @@ async function sendMessage() {
   const ragMode = $('rag-mode')?.value || 'full';
   const ragStrategy = $('rag-index')?.value || 'structural';
   state.streaming = true;
+  state.cancelRequested = false;
+  state.phaseLoading = false;
+  state.llmPhase = null;
+  state.requestId = crypto.randomUUID();
+  state.requestSessionId = state.current.id;
+  hideChatNotice();
   input.value = '';
   input.disabled = true;
   $('send-button').disabled = true;
+  setStopVisible(true);
   if ($('rag-toggle')) $('rag-toggle').disabled = true;
   renderDialogueMode();
   closeModelMenu();
   renderModelPicker();
   startModelPolling();
   $('messages').querySelector('.welcome')?.remove();
-  $('messages').appendChild(userBubble(content));
+  const userEl = userBubble(content);
+  $('messages').appendChild(userEl);
   const live = createLiveAssistant();
   live.text.textContent = '…';
+  live.placeholder = true;
   startActivity();
-  $('messages').scrollTop = $('messages').scrollHeight;
+  scheduleScroll();
 
   let finalText = '';
   let errorText = '';
+  let cancelled = false;
 
   try {
     const response = await fetch(`/api/sessions/${state.current.id}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content, rag: useRag, ragMode, ragStrategy })
+      body: JSON.stringify({ content, rag: useRag, ragMode, ragStrategy,
+        requestId: state.requestId })
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const reader = response.body.getReader();
@@ -1762,22 +1955,53 @@ async function sendMessage() {
         handleSse(block, (kind, payload) => {
           handleEvent(kind, payload, live, {
             onFinal: (text) => { finalText = text; },
-            onError: (text) => { errorText = text; }
+            onError: (text) => { errorText = text; },
+            onCancelled: () => { cancelled = true; },
+            onBusy: (text) => {
+              // Модель занята: это не ошибка. Убираем пузыри и возвращаем текст.
+              userEl.remove();
+              live.el.remove();
+              input.value = content;
+              showChatNotice(text);
+              errorText = text;
+            }
           });
         });
       }
     }
     if (finalText) live.text.textContent = finalText;
-    else if (!errorText) live.text.textContent = 'Пустой ответ';
+    else if (!cancelled && !errorText && !(live.text.textContent || '').trim()) {
+      live.text.textContent = 'Пустой ответ';
+    }
   } catch (e) {
-    live.text.textContent = 'Ошибка: ' + e.message;
+    live.placeholder = false;
+    live.text.classList.remove('streaming');
+    hidePhaseLine(live);
     live.el.classList.add('message-error');
+    if ((live.text.textContent || '').trim()) {
+      // Частичный ответ уже накоплен: оставляем его и показываем причину.
+      messageReason(live, 'Ошибка соединения: ' + e.message);
+    } else {
+      live.text.textContent = 'Ошибка: ' + e.message;
+    }
     finishActivity(true);
   } finally {
+    // Страховка: даже при оборванном потоке каретка и строка фазы не висят.
+    if (live && live.el) {
+      live.placeholder = false;
+      live.text.classList.remove('streaming');
+      hidePhaseLine(live);
+    }
     state.streaming = false;
+    state.cancelRequested = false;
+    state.requestId = null;
+    state.requestSessionId = null;
+    setStopVisible(false);
     stopModelPolling();
-    input.disabled = false;
-    $('send-button').disabled = false;
+    // Состояние могло смениться переключением чата во время генерации.
+    const compatible = state.current ? isCompatible(state.current) : true;
+    input.disabled = !compatible;
+    $('send-button').disabled = !compatible;
     renderDialogueMode();
     renderRagStatus();
     renderModelPicker();
@@ -1795,6 +2019,10 @@ function handleEvent(kind, payload, live, hooks) {
     updateSummary();
     pushFeed({ kind: 'turn', time: timeNow(), text: 'ход начат', meta: '' });
     $('context-warning').classList.add('hidden');
+  } else if (kind === 'phase') {
+    updatePhaseLine(live, payload);
+  } else if (kind === 'model_delta') {
+    appendAssistantText(live, payload.text);
   } else if (kind === 'reasoning') {
     appendActivity(payload.text || '');
   } else if (kind === 'tool_call') {
@@ -1890,6 +2118,7 @@ function handleEvent(kind, payload, live, hooks) {
     });
   } else if (kind === 'rag_error') {
     const message = String(payload.message || 'RAG-поиск не удался');
+    hidePhaseLine(live);
     live.text.textContent = 'Ошибка RAG: '
       + (message.length > 400 ? message.slice(0, 400) + '…' : message);
     live.el.classList.add('message-error');
@@ -1900,6 +2129,9 @@ function handleEvent(kind, payload, live, hooks) {
     const evidence = live.ragEvidence;
     const content = payload.content || (evidence && evidence.answer) || '';
     live.text.textContent = content;
+    live.placeholder = false;
+    live.text.classList.remove('streaming');
+    hidePhaseLine(live);
     live.time.textContent = messageTime();
     live.el.querySelectorAll('.message-model').forEach(node => node.remove());
     const badge = modelBadge(payload.model);
@@ -1909,15 +2141,51 @@ function handleEvent(kind, payload, live, hooks) {
     pushFeed({ kind: 'final', time: timeNow(), text: 'ответ готов', meta: '' });
     refreshMetrics();
     if (dialogueEnabled()) void loadTaskMemory();
+  } else if (kind === 'cancelled') {
+    const reason = payload.reason === 'client' ? 'client' : 'user';
+    const text = String(payload.content || '');
+    live.placeholder = false;
+    live.text.classList.remove('streaming');
+    hidePhaseLine(live);
+    if (text) live.text.textContent = text;
+    if (!(live.text.textContent || '').trim()) {
+      live.text.textContent = 'Ответ остановлен.';
+    }
+    live.el.querySelectorAll('.message-status').forEach(node => node.remove());
+    const badge = messageStatusBadge(reason === 'user' ? 'CANCELLED_USER'
+      : 'CANCELLED_CLIENT');
+    if (badge) live.el.insertBefore(badge, live.time);
+    finishActivity(false);
+    if (hooks.onCancelled) hooks.onCancelled(text);
+    pushFeed({ kind: 'muted', time: timeNow(), text: 'генерация остановлена',
+      meta: reason === 'user' ? 'пользователь' : 'вкладка закрыта' });
+  } else if (kind === 'agent_error' && payload.code === 'BUSY') {
+    // Занято, а не ошибка: короткое уведомление над композером.
+    const message = String(payload.message || 'Модель занята: идёт генерация.');
+    if (hooks.onBusy) hooks.onBusy(message);
+    finishActivity(false);
+    pushFeed({ kind: 'muted', time: timeNow(), text: 'модель занята', meta: 'BUSY' });
+    scheduleScroll();
+    return;
   } else if (kind === 'agent_error') {
     const message = String(payload.message || '');
-    live.text.textContent = 'Ошибка: ' + (message.length > 400 ? message.slice(0, 400) + '…' : message);
+    const short = message.length > 400 ? message.slice(0, 400) + '…' : message;
+    live.placeholder = false;
+    live.text.classList.remove('streaming');
+    hidePhaseLine(live);
     live.el.classList.add('message-error');
+    if ((live.text.textContent || '').trim()) {
+      // Текст сохраняется: причина уходит отдельной строкой под ним.
+      messageReason(live, short || 'Ошибка модели');
+    } else {
+      live.text.textContent = short || 'Ошибка модели';
+    }
     finishActivity(true);
-    hooks.onError(payload.message);
-    pushFeed({ kind: 'error', time: timeNow(), text: payload.message, meta: '' });
+    hooks.onError(message);
+    pushFeed({ kind: 'error', time: timeNow(), text: payload.message,
+      meta: payload.code || '' });
   }
-  $('messages').scrollTop = $('messages').scrollHeight;
+  scheduleScroll();
 }
 
 function markPending(id, pending) {
@@ -2108,6 +2376,7 @@ async function loadHealth() {
 function bind() {
   $('new-chat').addEventListener('click', () => createSession());
   $('send-button').addEventListener('click', sendMessage);
+  $('stop-button').addEventListener('click', stopGeneration);
   $('message-input').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();

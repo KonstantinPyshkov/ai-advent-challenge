@@ -71,6 +71,16 @@ public sealed interface AgentEvent permits
     record TurnFinished(String content) implements AgentEvent {
     }
 
-    record AgentError(String message) implements AgentEvent {
+    /**
+     * Отказ модели или генерации.
+     *
+     * @param message человеческий текст, без stack trace
+     * @param code    код отказа {@code ModelFailureCode} или {@code null},
+     *                если отказ не от модели
+     */
+    record AgentError(String message, String code) implements AgentEvent {
+        public AgentError(String message) {
+            this(message, null);
+        }
     }
 }

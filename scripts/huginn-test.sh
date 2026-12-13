@@ -6,14 +6,16 @@ MVN="${MVN:-}"
 if [ -z "$MVN" ]; then
   if command -v mvn >/dev/null 2>&1; then MVN="mvn"; elif [ -x /opt/homebrew/bin/mvn ]; then MVN="/opt/homebrew/bin/mvn"; else echo "Maven не найден" >&2; exit 1; fi
 fi
-"$MVN" -q -Dmaven.repo.local="$ROOT/.m2repo" -pl huginn-agent,huginn-mcp,mcp/weather,mcp/monitor,mcp/travel,mcp/pipeline -am test-compile
+"$MVN" -q -Dmaven.repo.local="$ROOT/.m2repo" -pl huginn-agent,huginn-mcp,mcp/weather,mcp/monitor,mcp/travel,mcp/pipeline,huginn-web -am test-compile
 JACKSON_CP="$(find "$ROOT/.m2repo/com/fasterxml/jackson" -name '*.jar' | paste -sd: -)"
 SQLITE_CP="$(find "$ROOT/.m2repo/org/xerial" -name '*.jar' | paste -sd: -)"
+# Веб-самотесты Дня 27 используют SseEmitter и ResponseEntity из Spring.
+SPRING_CP="$(find "$ROOT/.m2repo/org/springframework" -name '*.jar' | paste -sd: -)"
 MCP_CP="$ROOT/.m2repo/io/modelcontextprotocol/sdk/mcp-core/2.0.0/mcp-core-2.0.0.jar"
 MCP_CP="$MCP_CP:$ROOT/.m2repo/io/projectreactor/reactor-core/3.7.5/reactor-core-3.7.5.jar"
 MCP_CP="$MCP_CP:$ROOT/.m2repo/org/reactivestreams/reactive-streams/1.0.4/reactive-streams-1.0.4.jar"
 MCP_CP="$MCP_CP:$ROOT/.m2repo/org/slf4j/slf4j-api/2.0.16/slf4j-api-2.0.16.jar"
-CP="huginn-core/target/classes:huginn-agent/target/classes:huginn-agent/target/test-classes:huginn-mcp/target/classes:huginn-mcp/target/test-classes:mcp/weather/target/classes:mcp/weather/target/test-classes:mcp/monitor/target/classes:mcp/monitor/target/test-classes:mcp/travel/target/classes:mcp/travel/target/test-classes:mcp/pipeline/target/classes:mcp/pipeline/target/test-classes:$JACKSON_CP:$SQLITE_CP:$MCP_CP"
+CP="huginn-core/target/classes:huginn-agent/target/classes:huginn-agent/target/test-classes:huginn-mcp/target/classes:huginn-mcp/target/test-classes:mcp/weather/target/classes:mcp/weather/target/test-classes:mcp/monitor/target/classes:mcp/monitor/target/test-classes:mcp/travel/target/classes:mcp/travel/target/test-classes:mcp/pipeline/target/classes:mcp/pipeline/target/test-classes:huginn-web/target/classes:huginn-web/target/test-classes:$JACKSON_CP:$SQLITE_CP:$MCP_CP:$SPRING_CP"
 java -cp "$CP" ru.pyshkov.huginn.agent.AgentRuntimeSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.DefaultAgentRuntimeRagSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.SqliteStoreSelfTest
@@ -61,6 +63,7 @@ java -cp "$CP" ru.pyshkov.huginn.agent.index.IndexMetricsSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.index.EmbeddingPortSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.index.SqliteIndexStoreSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.model.OllamaModelPortMetricsSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.model.ModelErrorMappingSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.model.ModelSwitchServiceSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.model.ModelSwitchGuardSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.model.UsageMetricsJsonSelfTest
@@ -87,4 +90,9 @@ java -cp "$CP" ru.pyshkov.huginn.agent.rag.RagCitationVerifierSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.rag.RagAnswerProcessorSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.rag.AgentServiceRagSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.runtime.PreserveFormatSelfTest
+java -cp "$CP" ru.pyshkov.huginn.web.StreamCancelSelfTest
+java -cp "$CP" ru.pyshkov.huginn.web.BusyGuardSelfTest
+java -cp "$CP" ru.pyshkov.huginn.web.PhaseEventSelfTest
+java -cp "$CP" ru.pyshkov.huginn.web.InterruptedSaveSelfTest
+java -cp "$CP" ru.pyshkov.huginn.web.EmitterGoneSelfTest
 echo "HUGINN_TESTS_OK"

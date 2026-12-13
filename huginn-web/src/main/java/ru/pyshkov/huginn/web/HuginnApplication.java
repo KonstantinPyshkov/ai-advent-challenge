@@ -76,6 +76,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Executors;
 
 @SpringBootApplication(scanBasePackages = "ru.pyshkov.huginn")
@@ -452,8 +453,23 @@ public class HuginnApplication {
                 stores.getIfAvailable(), index);
     }
 
+    /** Основной исполнитель ходов; @Primary, чтобы такт фаз не перетягивал его. */
     @Bean(destroyMethod = "shutdown")
+    @Primary
     ExecutorService agentExecutor() {
         return Executors.newVirtualThreadPerTaskExecutor();
+    }
+
+    /** Такт фаз хода: небольшой пул на все одновременные генерации. */
+    @Bean(destroyMethod = "shutdownNow")
+    ScheduledExecutorService sseScheduler() {
+        return Executors.newScheduledThreadPool(2);
+    }
+
+    /** Проверка загрузки локальной модели в память по /api/ps. */
+    @Bean
+    ModelPhaseProbe modelPhaseProbe(
+            @Value("${huginn.ollama-url:http://127.0.0.1:11434}") String ollamaUrl) {
+        return new OllamaPhaseProbe(ollamaUrl);
     }
 }

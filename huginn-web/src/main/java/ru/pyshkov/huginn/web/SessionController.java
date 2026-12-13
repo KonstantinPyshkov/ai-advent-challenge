@@ -191,7 +191,7 @@ public class SessionController {
                 copied.add(new ru.pyshkov.huginn.core.AgentMessage(
                         UUID.randomUUID().toString(), message.role(), message.content(),
                         message.toolCalls(), message.toolCallId(), message.toolName(),
-                        message.usage(), message.createdAt()));
+                        message.usage(), message.createdAt(), message.status()));
             }
             AgentSession child = new AgentSession(
                     UUID.randomUUID().toString(), title, source.mode(), source.modelId(),
