@@ -390,6 +390,43 @@ public final class AgentService {
     }
 
     /**
+     * Сохраняет ход гибридного режима (День 30).
+     *
+     * <p>Копия {@link #saveDay29Turn}: не извлекает факты, не трогает память,
+     * резюме и профиль и не вызывает модель. Заголовок пустой сессии
+     * заменяется на «Гибрид: локально + облако»; usage содержит метрики
+     * ответа для бейджа истории.</p>
+     *
+     * @param sessionId идентификатор сессии
+     * @param question  текст сообщения пользователя
+     * @param answer    ответ ассистента
+     * @param usage     расход и метрики ответа или {@code null}
+     * @return сохранённая сессия
+     */
+    public AgentSession saveHybridTurn(String sessionId, String question, String answer,
+                                       Usage usage) {
+        AgentSession session = store.find(sessionId)
+                .orElseThrow(() -> new IllegalArgumentException("Сессия не найдена: "
+                        + sessionId));
+        Instant now = Instant.now();
+        String userText = question == null ? "" : question;
+        String assistantText = answer == null ? "" : answer;
+        List<AgentMessage> messages = new ArrayList<>(session.messages());
+        messages.add(new AgentMessage(UUID.randomUUID().toString(), Role.USER, userText,
+                List.of(), null, null, null, now));
+        messages.add(new AgentMessage(UUID.randomUUID().toString(), Role.ASSISTANT,
+                assistantText, List.of(), null, null, usage, now));
+        String title = messages.size() == 2 && "Новый чат".equals(session.title())
+                ? "Гибрид: локально + облако" : session.title();
+        AgentSession updated = new AgentSession(
+                session.id(), title, session.mode(), session.modelId(),
+                session.strategy(), messages, session.facts(), session.summary(),
+                session.summaryThrough(), session.limits(), session.createdAt(), now);
+        store.save(updated);
+        return updated;
+    }
+
+    /**
      * Обновляет факты и память без ответа модели и без summary.
      *
      * <p>Используется на пути отказа RAG, когда контекст пуст: память должна

@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "enabled": true,
+  "localModel": "qwen3.5:9b-mlx",
+  "localNumCtx": 8192,
+  "localMaxOutputTokens": 400,
+  "cloudModel": "deepseek-flash",
+  "cloudMaxOutputTokens": 1200,
+  "cloudTimeoutSeconds": 120,
+  "localTimeoutSeconds": 300,
+  "probeTimeoutMs": 1500,
+  "probeCacheMs": 5000,
+  "minAnswerChars": 40,
+  "budgetReserveTokens": 400,
+  "temperature": 0,
+  "offlineProbeUrl": "http://127.0.0.1:1",
+  "scenarios": {
+    "run": {
+      "queries": "config/day30/queries.json",
+      "report": "data/day30/hybrid-run.json"
+    },
+    "smoke": {
+      "queries": "config/day30/queries.json",
+      "report": "data/day30/hybrid-smoke.json",
+      "ids": [
+        "simple-1",
+        "private-1",
+        "complex-1",
+        "long-1",
+        "strict-1",
+        "complex-3"
+      ]
+    }
+  }
+}

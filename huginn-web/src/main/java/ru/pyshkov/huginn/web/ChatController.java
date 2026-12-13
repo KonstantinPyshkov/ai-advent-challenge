@@ -1,6 +1,7 @@
 package ru.pyshkov.huginn.web;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -78,14 +79,27 @@ public class ChatController {
     private final ScheduledExecutorService sseScheduler;
     private final ObjectMapper json;
     private final Day29Service day29;
+    private final HybridService hybrid;
     private long phaseTickMs = PhaseTicker.TICK_MS;
 
+    /** Прежняя сигнатура без гибридного режима: для старых самотестов. */
     public ChatController(AgentService service, RagRuntime rag, ConversationStore conversations,
                           MemoryService memory, DialogueQuestionRestorer restorer,
                           ModelPort model, GenerationTracker generations,
                           GenerationRegistry slots, ModelPhaseProbe phaseProbe,
                           ExecutorService executor, ScheduledExecutorService sseScheduler,
                           ObjectMapper json, Day29Service day29) {
+        this(service, rag, conversations, memory, restorer, model, generations, slots,
+                phaseProbe, executor, sseScheduler, json, day29, null);
+    }
+
+    @Autowired
+    public ChatController(AgentService service, RagRuntime rag, ConversationStore conversations,
+                          MemoryService memory, DialogueQuestionRestorer restorer,
+                          ModelPort model, GenerationTracker generations,
+                          GenerationRegistry slots, ModelPhaseProbe phaseProbe,
+                          ExecutorService executor, ScheduledExecutorService sseScheduler,
+                          ObjectMapper json, Day29Service day29, HybridService hybrid) {
         this.service = service;
         this.rag = rag;
         this.conversations = conversations;
@@ -99,6 +113,7 @@ public class ChatController {
         this.sseScheduler = sseScheduler;
         this.json = json;
         this.day29 = day29;
+        this.hybrid = hybrid;
     }
 
     /**
@@ -269,6 +284,9 @@ public class ChatController {
                             GenerationRegistry.Generation generation, EventSink sink,
                             PhaseTicker ticker, TurnState state) {
         String content = contentOf(request);
+        if (hybrid != null && hybrid.active()) {
+            return runHybridTurn(id, content, generation, sink, ticker, state);
+        }
         if (day29 != null && day29.active()) {
             return runDay29Turn(id, content, generation, sink, ticker, state);
         }
@@ -377,6 +395,28 @@ public class ChatController {
             });
         } catch (GenerationCancelledException e) {
             day29.abort(e.reason());
+            throw e;
+        }
+        ticker.close();
+        state.finalSent.set(true);
+        return true;
+    }
+
+    /**
+     * Ход гибридного режима (День 30): маршрут, локальный первый ход, проверка
+     * и, при провале, облако. События формирует {@link HybridService}.
+     */
+    private boolean runHybridTurn(String id, String content,
+                                  GenerationRegistry.Generation generation,
+                                  EventSink sink, PhaseTicker ticker, TurnState state) {
+        AgentSession session = conversations.find(id).orElse(null);
+        state.baseMessages = session == null ? -1 : session.messages().size();
+        try {
+            emit(sink, "turn_started", Map.of("sessionId", id));
+            ticker.start();
+            hybrid.answerTurn(id, content, sink);
+        } catch (GenerationCancelledException e) {
+            hybrid.abort(e.reason());
             throw e;
         }
         ticker.close();
@@ -522,6 +562,9 @@ public class ChatController {
         payload.put("message", message(e));
         if (e instanceof Day29Exception day29Failure) {
             payload.put("code", day29Failure.code());
+            payload.put("retryable", false);
+        } else if (e instanceof HybridService.HybridException hybridFailure) {
+            payload.put("code", hybridFailure.code());
             payload.put("retryable", false);
         } else if (e instanceof ru.pyshkov.huginn.agent.model.ModelException failure) {
             payload.put("code", failure.code().name());

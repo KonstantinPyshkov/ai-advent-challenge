@@ -948,3 +948,66 @@ html, body {
 
 /* Состояние «модель загружается» в левой панели. */
 .llm-dot.loading { background: var(--accent); animation: pulse 1.2s infinite; }
+
+/* ---------- День 30: гибрид «локально + облако» ---------- */
+
+#hybrid-panel { padding: 10px 12px; }
+#hybrid-panel .panel-head { margin-bottom: 6px; }
+#hybrid-status {
+  margin-top: 6px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+#hybrid-status.active { color: var(--accent); }
+#hybrid-status.bad { color: var(--danger); }
+#hybrid-key.bad { color: var(--danger); }
+#hybrid-progress, #hybrid-mode, #hybrid-key {
+  margin-top: 4px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+#hybrid-summary {
+  margin-top: 6px;
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+/* Баннер офлайна в центре над сообщениями. */
+#offline-banner {
+  margin: 8px 24px 0;
+  padding: 7px 12px;
+  color: var(--warm);
+  background: rgba(251, 191, 36, .08);
+  border: 1px solid rgba(251, 191, 36, .35);
+  border-radius: 9px;
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Бейдж маршрута ответа: локально или облако. */
+.message-route {
+  align-self: flex-start;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.message-route.local {
+  border-color: rgba(96, 165, 250, .45);
+  color: var(--accent);
+}
+.message-route.cloud {
+  border-color: rgba(251, 191, 36, .45);
+  color: var(--warm);
+}
+
+/* Документ на 30k знаков не должен растягивать чат: внутренний скролл только
+   у сообщений пользователя, обычные ответы выглядят как раньше. */
+.message.user .bubble {
+  max-height: 320px;
+  overflow-y: auto;
+}

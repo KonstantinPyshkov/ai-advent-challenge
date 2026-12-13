@@ -110,4 +110,14 @@ java -cp "$CP" ru.pyshkov.huginn.web.BusyGuardSelfTest
 java -cp "$CP" ru.pyshkov.huginn.web.PhaseEventSelfTest
 java -cp "$CP" ru.pyshkov.huginn.web.InterruptedSaveSelfTest
 java -cp "$CP" ru.pyshkov.huginn.web.EmitterGoneSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.hybrid.HybridConfigLoaderSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.hybrid.HybridPrivacySelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.hybrid.HybridRouterSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.hybrid.HybridValidatorSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.hybrid.HybridCostSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.hybrid.HybridEngineSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.hybrid.HybridReportStoreSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.hybrid.CloudGatewaySelfTest
+java -cp "$CP" ru.pyshkov.huginn.web.HybridServiceSelfTest
+java -cp "$CP" ru.pyshkov.huginn.web.CloudKeyGuardSelfTest
 echo "HUGINN_TESTS_OK"

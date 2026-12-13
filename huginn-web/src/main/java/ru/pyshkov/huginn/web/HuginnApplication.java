@@ -67,6 +67,11 @@ import ru.pyshkov.huginn.agent.tool.TaskTransitionTool;
 import ru.pyshkov.huginn.agent.catalog.ToolBinding;
 import ru.pyshkov.huginn.agent.catalog.ToolCatalog;
 import ru.pyshkov.huginn.agent.catalog.ToolInvoker;
+import ru.pyshkov.huginn.agent.hybrid.CloudGateway;
+import ru.pyshkov.huginn.agent.hybrid.HybridConfig;
+import ru.pyshkov.huginn.agent.hybrid.HybridConfigLoader;
+import ru.pyshkov.huginn.agent.hybrid.HybridQuestionLoader;
+import ru.pyshkov.huginn.agent.hybrid.HybridReportStore;
 import ru.pyshkov.huginn.agent.model.RecordingModelPort;
 import ru.pyshkov.huginn.agent.pipeline.PipelineConfig;
 import ru.pyshkov.huginn.agent.pipeline.PipelineDefinition;
@@ -544,6 +549,55 @@ public class HuginnApplication {
                               @Value("${huginn.rag-bench-scenario:full}") String scenario) {
         return new Day29Service(config, runtime, retriever, model, models, memory,
                 conversations, agentService, reports, scenario);
+    }
+
+    /** Конфиг гибридного режима Дня 30; битый файл выключает режим. */
+    @Bean
+    HybridConfig hybridConfig(
+            @Value("${huginn.hybrid-config:config/day30/hybrid.json}") String path) {
+        return new HybridConfigLoader().load(Path.of(path));
+    }
+
+    /** Загрузчик запросов Дня 30: 20 запросов и офлайн-блок. */
+    @Bean
+    HybridQuestionLoader hybridQuestionLoader() {
+        return new HybridQuestionLoader();
+    }
+
+    /** Серверный шлюз облака: ключ не покидает сервер. */
+    @Bean
+    CloudGateway cloudGateway(
+            HybridConfig config,
+            @Value("${huginn.deepseek-url:https://api.deepseek.com}") String baseUrl,
+            @Value("${huginn.deepseek-key:}") String deepSeekKey) {
+        return new CloudGateway(baseUrl, config.cloudModel(), deepSeekKey,
+                Duration.ofSeconds(config.cloudTimeoutSeconds()),
+                config.offlineProbeUrl(), config.probeTimeoutMs(),
+                config.probeCacheMs());
+    }
+
+    /** Проверка, что ключ не попал в клиентские ресурсы и JSON-ответы. */
+    @Bean
+    CloudKeyGuard cloudKeyGuard(@Value("${huginn.deepseek-key:}") String deepSeekKey) {
+        return new CloudKeyGuard(deepSeekKey);
+    }
+
+    /** Атомарная запись отчёта Дня 30. */
+    @Bean
+    HybridReportStore hybridReportStore() {
+        return new HybridReportStore();
+    }
+
+    /** Один активный гибридный прогон в основном чате. */
+    @Bean
+    HybridService hybridService(HybridConfig config, ModelPort model,
+                                CloudGateway cloud, ConversationStore conversations,
+                                AgentService agentService, HybridReportStore reports,
+                                CloudKeyGuard guard,
+                                @Value("${huginn.usd-rub:82.14}") double usdRub,
+                                @Value("${huginn.hybrid-scenario:run}") String scenario) {
+        return new HybridService(config, model, cloud, conversations,
+                agentService::saveHybridTurn, reports, guard, usdRub, scenario);
     }
 
     /** Основной исполнитель ходов; @Primary, чтобы такт фаз не перетягивал его. */

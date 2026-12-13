@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Huginn</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563eb'/%3E%3Ctext x='32' y='43' font-family='Helvetica,Arial' font-size='30' font-weight='700' fill='white' text-anchor='middle'%3EH%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="/styles.css?v=day29c">
+<link rel="stylesheet" href="/styles.css?v=day30">
 </head>
 <body>
 <div id="app">
@@ -68,6 +68,7 @@
       <div class="health"><span id="health-dot" class="dot"></span><span id="health-text">—</span></div>
     </header>
 
+    <div id="offline-banner" class="hidden" data-testid="offline-banner">Облако недоступно — работаем локально</div>
     <div id="messages" class="messages"></div>
     <div id="context-warning" class="context-warning hidden"></div>
 
@@ -134,6 +135,24 @@
         <span>Режим оптимизации (День 29)</span>
       </label>
       <div id="optimization-status" class="muted" data-testid="optimization-status">—</div>
+    </section>
+
+    <section class="panel hidden" id="hybrid-panel" data-testid="hybrid-panel">
+      <div class="panel-head"><span class="panel-title">Гибрид (День 30)</span>
+        <label class="rag-toggle-row">
+          <input type="checkbox" id="hybrid-toggle" data-testid="hybrid-toggle">
+          <span>автоматический выбор</span>
+        </label>
+      </div>
+      <div id="hybrid-status" data-testid="hybrid-status" class="muted">не запущен</div>
+      <div id="hybrid-progress" data-testid="hybrid-progress" class="muted">0/0</div>
+      <div id="hybrid-mode" data-testid="hybrid-mode" class="muted">—</div>
+      <div id="hybrid-key" data-testid="hybrid-key" class="muted">Ключ: на сервере</div>
+      <label class="rag-toggle-row">
+        <input type="checkbox" id="hybrid-offline" data-testid="hybrid-offline">
+        <span>Офлайн-проверка</span>
+      </label>
+      <div id="hybrid-summary" data-testid="hybrid-summary" class="muted"></div>
     </section>
 
     <section class="panel hidden" id="task-memory-panel" data-testid="task-memory-panel">
@@ -234,6 +253,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=day29c"></script>
+<script src="/app.js?v=day30"></script>
 </body>
 </html>

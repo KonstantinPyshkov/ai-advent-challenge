@@ -34,7 +34,15 @@ const state = {
     available: false, active: false, scenario: null, plan: [], index: 0,
     stop: false, error: null, status: 'idle'
   },
+  hybrid: {
+    available: false, active: false, running: false, completed: false,
+    scenario: null, plan: [], index: 0, total: 0, stop: false, error: null,
+    status: 'idle', offline: false, cloudAvailable: false, counters: null,
+    localModel: '', cloudModel: '', keySource: 'none', keyInClient: false,
+    lastRoute: null, poll: null
+  },
   day29Error: false,
+  hybridError: false,
   stats: { turns: 0, steps: 0, prompt: 0, completion: 0, tps: null, lastTotal: 0,
            cached: 0, cachePercent: null, history: 0,
            loadMs: null, ttftMs: null, numCtx: null },
@@ -422,7 +430,7 @@ function setOptimizationStatus(text, kind) {
 
 /** Пока идёт прогон, ввод, отправка и создание чатов заблокированы. */
 function syncComposerLock() {
-  const locked = !!state.optimization.active;
+  const locked = !!state.optimization.active || !!state.hybrid.running;
   const compatible = state.current ? isCompatible(state.current) : true;
   const input = $('message-input');
   const send = $('send-button');
@@ -736,6 +744,465 @@ async function stopOptimization() {
   await refreshModelsLive();
   await loadSessions();
   await loadDay29Status();
+}
+
+/* ---------------- День 30: гибрид «локально + облако» ---------------- */
+
+const HYBRID_TITLE = 'Гибрид: локально + облако';
+
+/** Подпись источника ключа: значение ключа не выводится никогда. */
+function hybridKeyLabel(source) {
+  if (source === 'keychain') return 'Ключ: на сервере (Keychain)';
+  if (source === 'env') return 'Ключ: на сервере (env)';
+  if (source === 'config') return 'Ключ: на сервере';
+  return 'Ключ: не задан';
+}
+
+/** Стоимость ответа: у локального хода ровно «0 ₽». */
+function hybridCost(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) return '0 ₽';
+  return fmtMoney(number);
+}
+
+/** Человекочитаемая причина провала проверки: код остаётся в data-reason. */
+function hybridDetailText(code) {
+  switch (code) {
+    case 'TRUNCATED': return 'ответ обрезан по лимиту токенов';
+    case 'INVALID_JSON': return 'ответ не JSON';
+    case 'MISSING_KEYS': return 'нет нужных ключей';
+    case 'MISSING_FACTS': return 'нет обязательных фактов';
+    case 'TOO_SHORT': return 'ответ короче порога';
+    case 'REFUSAL': return 'модель отказалась';
+    case 'EMPTY': return 'пустой ответ';
+    case 'LOOP': return 'ответ зациклился';
+    case 'NO_CODE': return 'в ответе нет кода';
+    case 'NO_STEPS': return 'не то число шагов';
+    case 'OK':
+    default: return '';
+  }
+}
+
+/** Текст бейджа маршрута по данным события hybrid_route. */
+function hybridRouteText(payload) {
+  const route = payload && payload.route === 'CLOUD' ? 'CLOUD' : 'LOCAL';
+  const reason = payload?.reason || '';
+  const valid = payload?.localValid;
+  const detail = hybridDetailText(payload?.detail);
+  const seconds = fmtSeconds(payload?.latencyMs);
+  const rub = hybridCost(payload?.costRub);
+  if (route === 'LOCAL') {
+    if (reason === 'PRIVATE') {
+      return 'Локально · приватный запрос: облако запрещено'
+        + (valid === false && detail ? ' · проверка не пройдена: ' + detail : '');
+    }
+    if (reason === 'OFFLINE') return 'Локально · офлайн: облако недоступно';
+    if (valid === true) {
+      return `Локально · проверка пройдена · ${seconds} · ${rub}`;
+    }
+    if (payload?.cloudAvailable === true) return 'Локально · облако недоступно';
+    return `Локально · проверка не пройдена: ${detail || 'неизвестно'}`;
+  }
+  if (reason === 'LONG_CONTEXT') {
+    return `Облако · длинный контекст (${fmtNumber(payload?.promptTokens)} токенов)`
+      + ` · ${seconds} · ${rub}`;
+  }
+  if (detail) {
+    return `Облако · локальный ответ не прошёл проверку: ${detail}`
+      + ` · ${seconds} · ${rub}`;
+  }
+  return `Облако · ${seconds} · ${rub}`;
+}
+
+/** Бейдж маршрута под текущим сообщением ассистента. */
+function attachRouteBadge(live, payload) {
+  if (!live || !live.el) return null;
+  live.el.querySelectorAll('[data-testid="message-route"]').forEach(node => node.remove());
+  const badge = document.createElement('div');
+  const route = payload?.route === 'CLOUD' ? 'CLOUD' : 'LOCAL';
+  badge.className = 'message-route ' + (route === 'CLOUD' ? 'cloud' : 'local');
+  badge.setAttribute('data-testid', 'message-route');
+  badge.setAttribute('data-route', route);
+  badge.setAttribute('data-reason', payload?.reason || '');
+  badge.setAttribute('data-detail', payload?.detail || '');
+  badge.textContent = hybridRouteText(payload || {});
+  live.el.insertBefore(badge, live.time);
+  live.routeBadge = badge;
+  return badge;
+}
+
+/** Панель гибрида: режим, прогресс, ключ, офлайн и итоговая строка. */
+function renderHybridPanel() {
+  const h = state.hybrid;
+  const panel = $('hybrid-panel');
+  if (panel) panel.classList.toggle('hidden', !h.available);
+  const toggle = $('hybrid-toggle');
+  if (toggle) {
+    toggle.checked = !!h.active;
+    toggle.disabled = !h.available;
+  }
+  const status = $('hybrid-status');
+  if (status) {
+    let text = 'не запущен';
+    let kind = '';
+    if (!h.available) {
+      text = 'недоступен';
+    } else if (h.running) {
+      text = 'Прогон идёт';
+      kind = 'active';
+    } else if (h.status === 'starting') {
+      text = 'Запускаю…';
+      kind = 'active';
+    } else if (h.status === 'completed' || h.completed) {
+      text = 'Прогон завершён';
+    } else if (h.status === 'stopped') {
+      text = 'Остановлено';
+    } else if (h.status === 'failed') {
+      text = 'Ошибка: ' + (h.error || 'прогон завершился ошибкой');
+      kind = 'bad';
+    }
+    status.textContent = text;
+    status.classList.toggle('active', kind === 'active');
+    status.classList.toggle('bad', kind === 'bad');
+  }
+  const progress = $('hybrid-progress');
+  if (progress) progress.textContent = `${h.index || 0}/${h.total || 0}`;
+  const mode = $('hybrid-mode');
+  if (mode) {
+    const cloud = h.offline
+      ? 'недоступно (офлайн-проверка)'
+      : (h.cloudAvailable ? 'доступно' : 'недоступно');
+    mode.textContent = `Локальная: ${h.localModel || '—'} · Облако: ${cloud}`;
+  }
+  const key = $('hybrid-key');
+  if (key) {
+    if (h.keyInClient === true) {
+      key.textContent = 'Ключ найден в браузере — ошибка';
+      key.classList.add('bad');
+    } else if (h.keyInClient === false) {
+      key.textContent = hybridKeyLabel(h.keySource) + ' · в браузере нет';
+      key.classList.remove('bad');
+    } else {
+      key.textContent = hybridKeyLabel(h.keySource);
+    }
+  }
+  const summary = $('hybrid-summary');
+  if (summary) {
+    const counters = h.counters;
+    summary.textContent = counters
+      ? `Локально ${counters.local} · Облако ${counters.cloud}`
+        + ` · Экономия ${fmtMoney(counters.savedRub)}`
+      : '';
+  }
+  const offline = $('hybrid-offline');
+  if (offline) offline.checked = !!h.offline;
+  const banner = $('offline-banner');
+  if (banner) {
+    // Баннер включается и без режима офлайн-проверки: облако может быть
+    // недоступно из-за отсутствия ключа или неудачной пробы.
+    const offline = !!h.offline;
+    banner.classList.toggle('hidden', !offline && h.cloudAvailable !== false);
+    banner.textContent = offline
+      ? 'Офлайн-проверка: облако недоступно — работаем локально'
+      : 'Облако недоступно — работаем локально';
+  }
+  syncComposerLock();
+}
+
+/**
+ * GET /api/day30/status: доступность, прогресс, счётчики и последний маршрут.
+ * Пока режим включён, панель опрашивает статус каждые 2 с.
+ */
+async function loadHybridStatus() {
+  const h = state.hybrid;
+  let status;
+  try {
+    status = await api('/api/day30/status');
+  } catch (e) {
+    h.available = false;
+    renderHybridPanel();
+    return;
+  }
+  h.available = status.enabled === true;
+  h.running = status.running === true;
+  h.completed = status.completed === true;
+  h.total = Number(status.total) || 0;
+  h.index = Number(status.index) || 0;
+  if (status.scenario) h.scenario = status.scenario;
+  h.localModel = status.localModel || '';
+  h.cloudModel = status.cloudModel || '';
+  h.cloudAvailable = status.cloudAvailable === true;
+  h.offline = status.offlineSimulated === true;
+  h.keySource = status.keySource || 'none';
+  h.keyInClient = status.keyInClient === true;
+  h.counters = status.counters || null;
+  h.lastRoute = status.lastRoute || h.lastRoute;
+  if (h.running) {
+    h.status = 'running';
+    h.active = true;
+  } else if (h.completed) {
+    h.status = 'completed';
+    h.active = true;
+  } else if (h.status !== 'starting' && h.status !== 'failed'
+    && h.status !== 'stopped') {
+    h.status = 'idle';
+  }
+  if (h.available && h.active) startHybridPolling();
+  else stopHybridPolling();
+  renderHybridPanel();
+}
+
+function startHybridPolling() {
+  if (state.hybrid.poll) return;
+  state.hybrid.poll = setInterval(() => { void loadHybridStatus(); }, 2000);
+}
+
+function stopHybridPolling() {
+  if (state.hybrid.poll) {
+    clearInterval(state.hybrid.poll);
+    state.hybrid.poll = null;
+  }
+}
+
+/** Готовит сессию прогона так же, как День 29: пустой чат переиспользуем. */
+async function ensureHybridSession() {
+  if (!state.current || !isCompatible(state.current)
+    || (state.current.messages || []).length > 0) {
+    await createSession();
+  }
+  if (!state.current) return null;
+  if (state.current.title === HYBRID_TITLE) return state.current;
+  try {
+    const updated = await api(`/api/sessions/${state.current.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title: HYBRID_TITLE })
+    });
+    if (updated) {
+      state.current = updated;
+      $('chat-title').textContent = updated.title || HYBRID_TITLE;
+      await loadSessions();
+    }
+  } catch (e) {
+    /* Заголовок не влияет на сам прогон: не блокируем запуск. */
+  }
+  return state.current;
+}
+
+/** Запускает режим и последовательно отправляет 20 запросов плана. */
+async function startHybrid() {
+  const h = state.hybrid;
+  const toggle = $('hybrid-toggle');
+  if (!h.available) {
+    if (toggle) toggle.checked = false;
+    return;
+  }
+  if (h.running || h.status === 'starting') return;
+  if (state.streaming) {
+    if (toggle) toggle.checked = false;
+    showChatNotice('Дождитесь ответа: прогон нельзя начать во время генерации');
+    return;
+  }
+  hideChatNotice();
+  let session;
+  try {
+    session = await ensureHybridSession();
+  } catch (e) {
+    if (toggle) toggle.checked = false;
+    h.active = false;
+    h.status = 'failed';
+    h.error = e.message;
+    setHybridNotice('Прогон не запущен: ' + e.message, 'day30-start', true);
+    showChatNotice('Гибрид: ' + e.message);
+    renderHybridPanel();
+    return;
+  }
+  if (!session) {
+    if (toggle) toggle.checked = false;
+    h.status = 'failed';
+    h.error = 'нет доступной сессии';
+    renderHybridPanel();
+    return;
+  }
+
+  h.active = true;
+  h.running = true;
+  h.stop = false;
+  h.error = null;
+  h.status = 'starting';
+  state.hybridError = false;
+  renderHybridPanel();
+  setHybridNotice('запускаю…', 'day30-start', false);
+
+  let response;
+  try {
+    response = await api('/api/day30/start', {
+      method: 'POST',
+      body: JSON.stringify({ sessionId: session.id })
+    });
+  } catch (e) {
+    if (toggle) toggle.checked = false;
+    h.active = false;
+    h.running = false;
+    h.error = e.message;
+    h.status = 'failed';
+    setHybridNotice('Ошибка: ' + e.message, 'day30-failed', true);
+    showChatNotice('Гибрид: ' + e.message);
+    renderHybridPanel();
+    return;
+  }
+  if (h.stop || !h.active) {
+    try {
+      await api('/api/day30/stop', { method: 'POST' });
+    } catch (e) {
+      /* Прогон ещё не успел стать активным. */
+    }
+    h.active = false;
+    h.running = false;
+    h.stop = false;
+    h.status = 'stopped';
+    if (toggle) toggle.checked = false;
+    renderHybridPanel();
+    return;
+  }
+
+  const plan = Array.isArray(response?.queries) ? response.queries : [];
+  if (!plan.length) {
+    try {
+      await api('/api/day30/stop', { method: 'POST' });
+    } catch (e) {
+      /* Пустой план уже остановлен. */
+    }
+    if (toggle) toggle.checked = false;
+    h.active = false;
+    h.running = false;
+    h.error = 'backend вернул пустой план';
+    h.status = 'failed';
+    renderHybridPanel();
+    return;
+  }
+
+  h.total = Number(response.total) || plan.length;
+  h.index = 0;
+  h.plan = plan;
+  h.status = 'running';
+  h.stop = false;
+  state.hybridError = false;
+  startHybridPolling();
+  renderHybridPanel();
+  appendSystemLine(`Гибрид: ${plan.length} запросов`, 'day30-start');
+
+  try {
+    for (let i = 0; i < plan.length; i++) {
+      if (h.stop || !h.active || state.hybridError) break;
+      h.index = i;
+      h.status = 'running';
+      renderHybridPanel();
+      state.hybridError = false;
+      await sendMessage(plan[i].text);
+      if (state.hybridError || h.stop || !h.active) break;
+      await loadHybridStatus();
+      await sleep(800);
+    }
+  } catch (e) {
+    h.error = e.message;
+    state.hybridError = true;
+  }
+
+  if (h.stop) {
+    try {
+      await api('/api/day30/stop', { method: 'POST' });
+    } catch (e) {
+      /* Прогон уже остановлен/завершён. */
+    }
+    h.status = 'stopped';
+    appendSystemLine('Прогон остановлен', 'day30-stopped');
+  } else if (state.hybridError || h.error) {
+    const reason = h.error || 'не удалось выполнить ход прогона';
+    try {
+      await api('/api/day30/stop', { method: 'POST' });
+    } catch (e) {
+      /* Остановка после сбоя идемпотентна. */
+    }
+    h.status = 'failed';
+    h.error = reason;
+    appendSystemLine('Прогон прерван: ' + reason, 'day30-failed', true);
+  } else {
+    h.status = 'completed';
+    h.index = h.total;
+    appendSystemLine('Прогон завершён', 'day30-done');
+  }
+
+  h.running = false;
+  h.stop = false;
+  await loadHybridStatus();
+  h.active = h.status === 'completed';
+  if (toggle) toggle.checked = h.active;
+  if (!h.active) stopHybridPolling();
+  renderHybridPanel();
+  renderDialogueMode();
+  renderRagStatus();
+  await refreshModelsLive();
+  await loadSessions();
+}
+
+/** Снимает режим и останавливает прогон, если он ещё идёт. */
+async function stopHybrid() {
+  const h = state.hybrid;
+  const toggle = $('hybrid-toggle');
+  if (!h.active && !h.running) {
+    if (toggle) toggle.checked = false;
+    stopHybridPolling();
+    renderHybridPanel();
+    return;
+  }
+  if (!h.stop) h.stop = true;
+  if (h.running && state.streaming) return;
+  try {
+    await api('/api/day30/stop', { method: 'POST' });
+  } catch (e) {
+    /* 409/не активен: режим всё равно выключается в UI. */
+  }
+  // h.stop остаётся включённым до конца цикла прогона: иначе цикл продолжит
+  // отправлять запросы после снятия переключателя.
+  h.running = false;
+  h.active = false;
+  h.status = 'stopped';
+  stopHybridPolling();
+  if (toggle) toggle.checked = false;
+  renderHybridPanel();
+  renderDialogueMode();
+  renderRagStatus();
+  await refreshModelsLive();
+  await loadSessions();
+}
+
+/** Переключатель офлайн-проверки: облако считается недоступным. */
+async function toggleHybridOffline() {
+  const h = state.hybrid;
+  const box = $('hybrid-offline');
+  const enabled = !!box?.checked;
+  try {
+    const response = await api('/api/day30/offline', {
+      method: 'POST',
+      body: JSON.stringify({ enabled })
+    });
+    h.offline = response.offlineSimulated === true;
+    h.cloudAvailable = response.cloudAvailable === true;
+  } catch (e) {
+    if (box) box.checked = !enabled;
+    showChatNotice('Офлайн-проверка: ' + e.message);
+  }
+  renderHybridPanel();
+}
+
+/** Текст статуса панели без изменения обязательного data-testid. */
+function setHybridNotice(text, testId, error) {
+  const status = $('hybrid-status');
+  if (!status) return;
+  status.textContent = text || '—';
+  status.classList.toggle('bad', !!error);
+  status.classList.remove('active');
+  void testId;
 }
 
 /* ---------------- sessions ---------------- */
@@ -2283,6 +2750,13 @@ function markDay29Error(message) {
   if (message) state.optimization.error = String(message);
 }
 
+/** Отмечает сбой хода для цикла Дня 30; вне режима ничего не делает. */
+function markHybridError(message) {
+  if (!state.hybrid.active && !state.hybrid.running) return;
+  state.hybridError = true;
+  if (message) state.hybrid.error = String(message);
+}
+
 async function sendMessage(contentOverride) {
   if (state.streaming) return;
   if (state.current && !isCompatible(state.current)) return;
@@ -2350,10 +2824,11 @@ async function sendMessage(contentOverride) {
         handleSse(block, (kind, payload) => {
           handleEvent(kind, payload, live, {
             onFinal: (text) => { finalText = text; },
-            onError: (text) => { errorText = text; markDay29Error(text); },
+            onError: (text) => { errorText = text; markDay29Error(text); markHybridError(text); },
             onCancelled: () => {
               cancelled = true;
               markDay29Error('ответ отменён');
+              markHybridError('ответ отменён');
             },
             onBusy: (text) => {
               // Модель занята: это не ошибка. Убираем пузыри и возвращаем текст.
@@ -2363,6 +2838,7 @@ async function sendMessage(contentOverride) {
               showChatNotice(text);
               errorText = text;
               markDay29Error(text);
+              markHybridError(text);
             }
           });
         });
@@ -2378,6 +2854,7 @@ async function sendMessage(contentOverride) {
     hidePhaseLine(live);
     live.el.classList.add('message-error');
     markDay29Error('Ошибка соединения: ' + e.message);
+    markHybridError('Ошибка соединения: ' + e.message);
     if ((live.text.textContent || '').trim()) {
       // Частичный ответ уже накоплен: оставляем его и показываем причину.
       messageReason(live, 'Ошибка соединения: ' + e.message);
@@ -2522,6 +2999,15 @@ function handleEvent(kind, payload, live, hooks) {
     finishActivity(true);
     hooks.onError(message);
     pushFeed({ kind: 'error', time: timeNow(), text: message, meta: '' });
+  } else if (kind === 'hybrid_route') {
+    attachRouteBadge(live, payload);
+    state.hybrid.lastRoute = payload;
+    if (payload && payload.offline === true) state.hybrid.offline = true;
+    pushFeed({
+      kind: 'muted', time: timeNow(),
+      text: payload && payload.route === 'CLOUD' ? 'гибрид · облако' : 'гибрид · локально',
+      meta: (payload && payload.reason) || ''
+    });
   } else if (kind === 'final') {
     const evidence = live.ragEvidence;
     const content = payload.content || (evidence && evidence.answer) || '';
@@ -2537,6 +3023,7 @@ function handleEvent(kind, payload, live, hooks) {
     hooks.onFinal(content);
     pushFeed({ kind: 'final', time: timeNow(), text: 'ответ готов', meta: '' });
     refreshMetrics();
+    if (state.hybrid.active) void loadHybridStatus();
     if (dialogueEnabled()) void loadTaskMemory();
   } else if (kind === 'cancelled') {
     const reason = payload.reason === 'client' ? 'client' : 'user';
@@ -2774,6 +3261,10 @@ function bind() {
   $('new-chat').addEventListener('click', () => createSession());
   $('send-button').addEventListener('click', () => sendMessage());
   $('stop-button').addEventListener('click', () => {
+    if (state.hybrid.running) {
+      void stopHybrid();
+      return;
+    }
     if (state.optimization.active) {
       void stopOptimization();
       return;
@@ -2859,6 +3350,13 @@ function bind() {
     if ($('optimization-toggle').checked) void startOptimization();
     else void stopOptimization();
   });
+  $('hybrid-toggle').addEventListener('change', () => {
+    if ($('hybrid-toggle').checked) void startHybrid();
+    else void stopHybrid();
+  });
+  $('hybrid-offline').addEventListener('change', () => {
+    void toggleHybridOffline();
+  });
 }
 
 async function boot() {
@@ -2884,6 +3382,7 @@ async function boot() {
   }
   void loadRagStatus();
   await loadDay29Status();
+  await loadHybridStatus();
   setInterval(loadHealth, 20000);
   setInterval(loadSchedules, 1000);
 }

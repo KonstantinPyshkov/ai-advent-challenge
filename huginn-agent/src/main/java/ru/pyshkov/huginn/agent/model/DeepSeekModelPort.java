@@ -192,11 +192,15 @@ public final class DeepSeekModelPort implements ModelPort {
         if (command.options() != null && command.options().json()) {
             body.putObject("response_format").put("type", "json_object");
         }
-        if ("summary".equals(command.purpose())) {
+        // Облачный ход Дня 30 тоже ограничен по токенам и без thinking:
+        // иначе cloudMaxOutputTokens игнорируется и тратятся reasoning-токены.
+        boolean limitedOutput = "summary".equals(command.purpose())
+                || "hybrid-cloud".equals(command.purpose());
+        if (limitedOutput) {
             body.put("max_tokens", command.maxTokens());
         }
         body.putObject("stream_options").put("include_usage", true);
-        if ("summary".equals(command.purpose()) || "facts".equals(command.purpose())) {
+        if (limitedOutput || "facts".equals(command.purpose())) {
             body.putObject("thinking").put("type", "disabled");
         } else {
             body.putObject("thinking").put("type", "enabled");
