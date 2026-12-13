@@ -6,6 +6,7 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
+import org.springframework.context.annotation.Primary;
 import ru.pyshkov.huginn.agent.AgentService;
 import ru.pyshkov.huginn.agent.InMemoryConversationStore;
 import ru.pyshkov.huginn.agent.index.DocumentIndexStore;
@@ -31,9 +32,9 @@ import ru.pyshkov.huginn.agent.store.SqliteMemoryStore;
 import ru.pyshkov.huginn.agent.store.SqliteProfileStore;
 import ru.pyshkov.huginn.agent.store.SqliteScheduleStore;
 import ru.pyshkov.huginn.agent.store.SqliteTaskStore;
-import ru.pyshkov.huginn.agent.model.DeepSeekKeyResolver;
-import ru.pyshkov.huginn.agent.model.DeepSeekModelPort;
-import ru.pyshkov.huginn.agent.model.OllamaModelPort;
+import ru.pyshkov.huginn.agent.model.DelegatingModelPort;
+import ru.pyshkov.huginn.agent.model.ModelPortFactory;
+import ru.pyshkov.huginn.agent.model.ModelSwitchService;
 import ru.pyshkov.huginn.agent.runtime.DefaultAgentRuntime;
 import ru.pyshkov.huginn.agent.runtime.FactsService;
 import ru.pyshkov.huginn.agent.runtime.InvariantService;
@@ -164,32 +165,60 @@ public class HuginnApplication {
                 java.time.Clock.systemDefaultZone());
     }
 
+    /** Фабрика портов: один экземпляр на старте, без сетевых вызовов. */
     @Bean
-    RecordingModelPort modelPort(
-            @Value("${huginn.provider:ollama}") String provider,
+    ModelPortFactory modelPortFactory(
             @Value("${huginn.ollama-url:http://127.0.0.1:11434}") String ollamaUrl,
             @Value("${huginn.deepseek-url:https://api.deepseek.com}") String deepSeekUrl,
             @Value("${huginn.deepseek-key:}") String deepSeekKey,
             @Value("${huginn.requests-dir:data/requests}") String requestsDir,
             @Value("${huginn.reasoning-level:2}") int reasoningLevel,
             @Value("${huginn.deepseek-reasoning-effort:}") String deepSeekReasoning,
-            @Value("${huginn.model:qwen3.5:9b-mlx}") String model,
             @Value("${huginn.think:true}") boolean think,
             @Value("${huginn.context-limit:8192}") int contextLimit,
             @Value("${huginn.num-ctx:8192}") int numCtx) {
-        if ("deepseek".equalsIgnoreCase(provider)) {
-            String effort = deepSeekReasoning == null || deepSeekReasoning.isBlank()
-                    ? reasoningEffort(reasoningLevel) : deepSeekReasoning;
-            return new RecordingModelPort(
-                    new DeepSeekModelPort(deepSeekUrl, model,
-                            DeepSeekKeyResolver.resolve(deepSeekKey),
-                            Duration.ofSeconds(300), effort),
-                    Path.of(requestsDir), 20);
-        }
-        return new RecordingModelPort(
-                new OllamaModelPort(ollamaUrl, model, Duration.ofSeconds(300), think,
-                        contextLimit, numCtx),
-                Path.of(requestsDir), 20);
+        // true — считать effort по уровню, если явная строка не задана:
+        // прежнее поведение deepseek-порта сохранено.
+        return new ModelPortFactory(ollamaUrl, deepSeekUrl, deepSeekKey,
+                Duration.ofSeconds(300), think, contextLimit, numCtx, reasoningLevel,
+                true, deepSeekReasoning, Path.of(requestsDir), 20);
+    }
+
+    /**
+     * Делегат модели: стартовый порт создаётся фабрикой, сетевых запросов
+     * нет; сервис переключения подменяет его при смене модели.
+     */
+    @Bean
+    DelegatingModelPort delegatingModelPort(
+            ModelPortFactory factory,
+            @Value("${huginn.provider:ollama}") String provider,
+            @Value("${huginn.model:qwen3.5:9b-mlx}") String model,
+            @Value("${huginn.num-ctx:8192}") int numCtx,
+            @Value("${huginn.model-keep-alive:30m}") String keepAlive) {
+        return new DelegatingModelPort(
+                factory.createDelegate(provider, model, numCtx, keepAlive));
+    }
+
+    /** Переключение локальных моделей; знает стартовую модель без сети. */
+    @Bean
+    ModelSwitchService modelSwitchService(
+            @Value("${huginn.ollama-url:http://127.0.0.1:11434}") String ollamaUrl,
+            ModelPortFactory factory, DelegatingModelPort delegatingModelPort,
+            @Value("${huginn.model:qwen3.5:9b-mlx}") String model,
+            @Value("${huginn.model-keep-alive:30m}") String keepAlive) {
+        ModelSwitchService service = new ModelSwitchService(ollamaUrl, factory,
+                delegatingModelPort, keepAlive);
+        service.markInitial(model);
+        return service;
+    }
+
+    /** Запись запросов поверх делегата: ToolsController ждёт именно этот тип. */
+    @Bean
+    @Primary
+    RecordingModelPort modelPort(
+            DelegatingModelPort delegatingModelPort,
+            @Value("${huginn.requests-dir:data/requests}") String requestsDir) {
+        return new RecordingModelPort(delegatingModelPort, Path.of(requestsDir), 20);
     }
 
     @Bean
@@ -290,17 +319,6 @@ public class HuginnApplication {
         return new DefaultAgentRuntime(model, tools, java.time.Clock.systemDefaultZone(),
                 DefaultAgentRuntime.systemPrompt(answerStyle), settings, memory, profile, tasks,
                 invariants, maxAnswerChars, pipeline);
-    }
-
-    /** Уровень 1..5: 1–2 — low, 3 — medium, 4–5 — high. */
-    private static String reasoningEffort(int level) {
-        if (level <= 2) {
-            return "low";
-        }
-        if (level == 3) {
-            return "medium";
-        }
-        return "high";
     }
 
     @Bean

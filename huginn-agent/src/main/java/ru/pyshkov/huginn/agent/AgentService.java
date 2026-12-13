@@ -73,12 +73,14 @@ public final class AgentService {
                                 Consumer<AgentEvent> events) {
         AgentSession session = store.find(sessionId)
                 .orElseThrow(() -> new IllegalArgumentException("Сессия не найдена: " + sessionId));
-        if (session.mode() != model.descriptor().mode()
-                || !session.modelId().equals(model.descriptor().id())) {
+        if (session.mode() != model.descriptor().mode()) {
+            // Смена модели внутри режима не ломает сессию: LOCAL остаётся LOCAL.
             throw new IllegalStateException(
-                    "Сессия создана с моделью " + session.modelId()
-                            + " (" + session.mode() + "). Текущая модель: "
-                            + model.descriptor().id() + " (" + model.descriptor().mode() + ").");
+                    "Сессия создана в режиме " + session.mode()
+                            + " (модель " + session.modelId() + "). Текущий режим: "
+                            + model.descriptor().mode() + " (модель "
+                            + model.descriptor().id() + "). Смена режима модели "
+                            + "внутри сессии не поддерживается.");
         }
         if (session.messages().isEmpty() && "Новый чат".equals(session.title())) {
             session = new AgentSession(
@@ -389,12 +391,14 @@ public final class AgentService {
     private AgentSession requireSession(String sessionId) {
         AgentSession session = store.find(sessionId)
                 .orElseThrow(() -> new IllegalArgumentException("Сессия не найдена: " + sessionId));
-        if (session.mode() != model.descriptor().mode()
-                || !session.modelId().equals(model.descriptor().id())) {
+        if (session.mode() != model.descriptor().mode()) {
+            // Смена модели внутри режима не ломает сессию: LOCAL остаётся LOCAL.
             throw new IllegalStateException(
-                    "Сессия создана с моделью " + session.modelId()
-                            + " (" + session.mode() + "). Текущая модель: "
-                            + model.descriptor().id() + " (" + model.descriptor().mode() + ").");
+                    "Сессия создана в режиме " + session.mode()
+                            + " (модель " + session.modelId() + "). Текущий режим: "
+                            + model.descriptor().mode() + " (модель "
+                            + model.descriptor().id() + "). Смена режима модели "
+                            + "внутри сессии не поддерживается.");
         }
         return session;
     }

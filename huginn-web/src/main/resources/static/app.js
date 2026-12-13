@@ -22,8 +22,12 @@ const state = {
   dialogueError: '',
   scheduleOpenId: null,
   scheduleRefresh: null,
+  models: null,
+  modelsBusy: false,
+  modelPoll: null,
   stats: { turns: 0, steps: 0, prompt: 0, completion: 0, tps: null, lastTotal: 0,
-           cached: 0, cachePercent: null, history: 0 },
+           cached: 0, cachePercent: null, history: 0,
+           loadMs: null, ttftMs: null, numCtx: null },
   contextLimit: 0
 };
 
@@ -58,6 +62,30 @@ function fmtMoney(value) {
   }) + ' ₽';
 }
 
+/** Размер в гигабайтах, как в макете: «9.4 ГБ». */
+function fmtSize(value) {
+  const bytes = Number(value);
+  if (!Number.isFinite(bytes) || bytes <= 0) return '—';
+  const gb = bytes / (1024 * 1024 * 1024);
+  if (gb >= 1) return gb.toFixed(1) + ' ГБ';
+  const mb = bytes / (1024 * 1024);
+  return Math.round(mb) + ' МБ';
+}
+
+/** Миллисекунды в секунды: меньше 100 мс — «<100 мс», иначе «X.X с». */
+function fmtSeconds(value) {
+  const ms = Number(value);
+  if (!Number.isFinite(ms) || ms <= 0) return '—';
+  if (ms < 100) return '<100 мс';
+  return (ms / 1000).toFixed(1) + ' с';
+}
+
+/** Режим провайдера: конфиг — основной источник, ответ /api/models — запасной. */
+function currentMode() {
+  const mode = state.config?.mode || state.models?.mode || 'LOCAL';
+  return String(mode).toUpperCase() === 'API' ? 'API' : 'LOCAL';
+}
+
 async function api(path, options = {}) {
   const response = await fetch(path, {
     headers: { 'Content-Type': 'application/json' },
@@ -76,9 +104,8 @@ async function api(path, options = {}) {
 }
 
 function isCompatible(session) {
-  return !!session && !!state.config
-    && session.mode === state.config.mode
-    && session.modelId === state.config.model;
+  // Совместимость только по режиму: смена модели внутри режима не блокирует чат.
+  return !!session && !!state.config && session.mode === state.config.mode;
 }
 
 function sourceOf(name) {
@@ -88,16 +115,86 @@ function sourceOf(name) {
 /* ---------------- summary ---------------- */
 
 function renderConfig() {
-  if (!state.config) return;
-  $('model-line').textContent =
-    `${state.config.mode.toLowerCase()} · ${state.config.model}`;
+  const mode = currentMode();
+  const model = mode === 'API'
+    ? (state.config?.model || state.models?.active?.id || '—')
+    : (state.models?.active?.id || state.config?.model || '—');
+  $('model-line').textContent = `${mode === 'API' ? 'онлайн' : 'офлайн'} · ${model}`;
+  renderLlmState();
+  renderMetrics();
+  updateSummary();
+}
+
+/** Точка и слово о состоянии активной модели: загружена / не загружена / облако. */
+function renderLlmState() {
+  const dot = $('llm-dot');
+  const text = $('llm-state-text');
+  if (!dot || !text) return;
+  if (currentMode() === 'API') {
+    dot.className = 'llm-dot cloud';
+    text.textContent = 'облако';
+    return;
+  }
+  if (!state.models) {
+    dot.className = 'llm-dot';
+    text.textContent = '—';
+    return;
+  }
+  const loaded = !!state.models.active?.loaded;
+  dot.className = 'llm-dot ' + (loaded ? 'ok' : 'idle');
+  text.textContent = loaded ? 'загружена' : 'не загружена';
+}
+
+/** Метрики модели: загрузка, первый токен, скорость и окно контекста. */
+function renderMetrics() {
+  const loadMs = Number(state.stats.loadMs);
+  let load = '—';
+  if (state.stats.loadMs != null && Number.isFinite(loadMs)) {
+    if (loadMs <= 0) load = 'тёплая';
+    else if (loadMs >= 200) load = fmtSeconds(loadMs) + ' · холодная';
+    else load = fmtSeconds(loadMs) + ' · тёплая';
+  }
+  $('m-load').textContent = load;
+  $('m-ttft').textContent = state.stats.ttftMs == null
+    ? '—' : fmtSeconds(state.stats.ttftMs);
+  const tps = Number(state.stats.tps);
+  $('m-tps').textContent =
+    state.stats.tps == null || !Number.isFinite(tps) ? '—' : String(Math.round(tps));
+  const numCtx = Number(state.stats.numCtx) > 0
+    ? Number(state.stats.numCtx)
+    : (Number(state.models?.active?.numCtx) > 0
+        ? Number(state.models.active.numCtx)
+        : (Number(state.contextLimit) > 0 ? Number(state.contextLimit) : 0));
+  $('m-ctx').textContent = numCtx > 0 ? String(numCtx) : '—';
+}
+
+/** В LOCAL вместо стоимости — занятая моделью память, в API — стоимость. */
+function renderCostStat() {
+  const label = $('stat-cost-label');
+  const value = $('stat-cost');
+  if (!label || !value) return;
+  if (currentMode() === 'LOCAL') {
+    label.textContent = 'RAM';
+    value.textContent = fmtSize(state.models?.active?.ramBytes);
+    return;
+  }
+  label.textContent = 'Стоимость';
+  const pricing = state.config?.pricing;
+  if (!pricing || !state.stats.prompt) {
+    value.textContent = '—';
+    return;
+  }
+  const usd = (state.stats.prompt / 1e6) * pricing.inputPerMillion
+    + (state.stats.completion / 1e6) * pricing.outputPerMillion;
+  value.textContent = fmtMoney(usd * (state.config.usdRub || 1));
 }
 
 function updateSummary() {
   $('stat-turns').textContent = state.stats.turns;
   $('stat-steps').textContent = state.stats.steps;
-  $('stat-tps').textContent = state.stats.tps == null
-    ? '—' : Math.round(state.stats.tps);
+  const tps = Number(state.stats.tps);
+  $('stat-tps').textContent =
+    state.stats.tps == null || !Number.isFinite(tps) ? '—' : String(Math.round(tps));
   const limit = state.contextLimit || 0;
   const context = state.stats.prompt || 0;
   $('ctx-bar').classList.toggle('hidden', !limit);
@@ -114,13 +211,165 @@ function updateSummary() {
     ? `${fmtNumber(state.stats.history)} ток · кэш ${state.stats.cachePercent == null
         ? '—' : state.stats.cachePercent + '%'}`
     : '—';
-  const pricing = state.config?.pricing;
-  if (!pricing || !state.stats.prompt) {
-    $('stat-cost').textContent = '—';
-  } else {
-    const usd = (state.stats.prompt / 1e6) * pricing.inputPerMillion
-      + (state.stats.completion / 1e6) * pricing.outputPerMillion;
-    $('stat-cost').textContent = fmtMoney(usd * (state.config.usdRub || 1));
+  renderCostStat();
+}
+
+/* ---------------- модели: переключатель в шапке чата ---------------- */
+
+/** Причина, по которой переключатель недоступен; пусто — доступен. */
+function modelSwitchBlockedReason() {
+  if (currentMode() === 'API') return 'в облачном режиме модель не переключается';
+  if (state.streaming) return 'дождитесь ответа';
+  if (state.modelsBusy) return 'переключаю модель…';
+  return '';
+}
+
+/** Кнопка шапки: активная модель, размер в title, блокировки по состоянию. */
+function renderModelPicker() {
+  const button = $('model-picker');
+  if (!button) return;
+  const active = state.models?.active;
+  const label = active?.label || active?.id
+    || state.config?.label || state.config?.model || '—';
+  const blocked = modelSwitchBlockedReason();
+  button.textContent = state.modelsBusy
+    ? 'переключаю: выгрузка, затем загрузка…' : label;
+  button.disabled = !!blocked;
+  const size = fmtSize(active?.sizeBytes || active?.ramBytes);
+  button.title = blocked || (size === '—' ? label : `${label} · ${size}`);
+}
+
+/** Меню доступных моделей: имя, размер и метка загруженной/активной. */
+function renderModelMenu() {
+  const menu = $('model-menu');
+  if (!menu) return;
+  const items = state.models?.available || [];
+  const activeId = state.models?.active?.id || state.config?.model;
+  if (!items.length) {
+    menu.innerHTML = `<div class="model-menu-empty muted">${escapeHtml(
+      state.models?.error || 'доступных моделей нет')}</div>`;
+    return;
+  }
+  const blocked = !!modelSwitchBlockedReason();
+  menu.innerHTML = items.map(item => {
+    const id = item.id == null ? '' : String(item.id);
+    const testId = 'model-option-' + id.replace(/[:/]/g, '-');
+    const active = id === activeId;
+    const loaded = active || !!item.loaded;
+    return `<button class="model-option${active ? ' active' : ''}${blocked ? ' disabled' : ''}"
+        type="button" data-testid="${escapeHtml(testId)}"
+        data-model="${escapeHtml(id)}"${blocked ? ' disabled' : ''}>
+      <span class="model-option-name">${escapeHtml(item.label || id || '—')}</span>
+      <span class="model-option-size">${fmtSize(item.sizeBytes)}</span>
+      ${loaded ? '<span class="model-option-loaded">загружена</span>' : ''}
+    </button>`;
+  }).join('');
+}
+
+function renderModels() {
+  renderModelPicker();
+  renderModelMenu();
+  renderLlmState();
+  renderMetrics();
+  updateSummary();
+}
+
+/** Полная перерисовка панели моделей по ответу GET /api/models. */
+async function loadModels() {
+  try {
+    state.models = await api('/api/models');
+  } catch (e) {
+    state.models = {
+      ...(state.models || {}),
+      mode: state.config?.mode || state.models?.mode || 'LOCAL',
+      active: state.models?.active || null,
+      available: state.models?.available || [],
+      error: state.models?.error || ('модели недоступны: ' + e.message)
+    };
+  }
+  renderModels();
+}
+
+/**
+ * Лёгкое обновление во время генерации: состояние и RAM, без перерисовки
+ * меню, чтобы клики по нему не сбивались.
+ */
+async function refreshModelsLive() {
+  try {
+    state.models = await api('/api/models');
+  } catch (e) {
+    return;
+  }
+  renderLlmState();
+  renderConfig();
+}
+
+function startModelPolling() {
+  stopModelPolling();
+  state.modelPoll = setInterval(() => { void refreshModelsLive(); }, 2000);
+}
+
+function stopModelPolling() {
+  if (state.modelPoll) {
+    clearInterval(state.modelPoll);
+    state.modelPoll = null;
+  }
+}
+
+function closeModelMenu() {
+  $('model-menu')?.classList.add('hidden');
+}
+
+function openModelMenu() {
+  renderModelMenu();
+  $('model-menu')?.classList.remove('hidden');
+}
+
+/** Системная строка в чате: переключение модели и его ошибки. */
+function appendSystemLine(text, testId, error) {
+  const box = $('messages');
+  if (!box) return null;
+  box.querySelector('.welcome')?.remove();
+  const line = document.createElement('div');
+  line.className = 'system-line' + (error ? ' error' : '');
+  if (testId) line.setAttribute('data-testid', testId);
+  line.textContent = text;
+  box.appendChild(line);
+  box.scrollTop = box.scrollHeight;
+  return line;
+}
+
+/** Переключение локальной модели через POST /api/models/active. */
+async function switchModel(target) {
+  if (!target || state.modelsBusy || state.streaming) return;
+  const oldId = state.models?.active?.id || state.config?.model || '—';
+  state.modelsBusy = true;
+  closeModelMenu();
+  renderModelPicker();
+  const started = Date.now();
+  try {
+    const data = await api('/api/models/active', {
+      method: 'POST',
+      body: JSON.stringify({ model: target })
+    });
+    const elapsed = Date.now() - started;
+    const loadMs = Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : 0;
+    state.models = data;
+    // Окно контекста берём у новой модели, пока не пришёл usage.
+    state.stats.numCtx = null;
+    try {
+      state.config = await api('/api/config');
+    } catch (e) { /* конфиг не критичен: состояние моделей уже обновлено */ }
+    renderConfig();
+    renderModels();
+    const newId = data?.active?.id || target;
+    appendSystemLine(`модель: ${oldId} → ${newId}, загрузка ${loadMs} мс`,
+      'model-switch-line');
+  } catch (e) {
+    appendSystemLine('модель не переключена: ' + e.message, 'model-switch-line', true);
+  } finally {
+    state.modelsBusy = false;
+    renderModelPicker();
   }
 }
 
@@ -192,7 +441,8 @@ async function openSession(id) {
   state.currentStrategy = normalizeStrategy(state.current?.strategy);
   state.taskMemory = null;
   state.dialogueError = '';
-  state.stats = { turns: 0, steps: 0, prompt: 0, completion: 0, tps: null, lastTotal: 0 };
+  state.stats = { turns: 0, steps: 0, prompt: 0, completion: 0, tps: null,
+                  lastTotal: 0, loadMs: null, ttftMs: null, numCtx: null };
   state.feed = [];
   state.toolCards.clear();
   activityReasoning = '';
@@ -201,6 +451,7 @@ async function openSession(id) {
   $('context-warning').classList.add('hidden');
   renderFeed();
   updateSummary();
+  renderMetrics();
   renderSessions();
   document.body.dataset.sessionId = state.current.id;
   $('chat-title').textContent = state.current.title;
@@ -255,11 +506,27 @@ function userBubble(text) {
   return el;
 }
 
-function assistantBubble(text, createdAt) {
+/** Маленький серый бейдж модели под ответом; без модели — ничего. */
+function modelBadge(model) {
+  const text = model == null ? '' : String(model).trim();
+  if (!text) return null;
+  const badge = document.createElement('div');
+  badge.className = 'message-model';
+  badge.setAttribute('data-testid', 'message-model');
+  badge.textContent = text;
+  return badge;
+}
+
+function assistantBubble(text, createdAt, model) {
   const el = document.createElement('div');
   el.className = 'message assistant';
-  el.innerHTML = `<div class="bubble">${escapeHtml(text)}</div>
-    <div class="message-time">${messageTime(createdAt)}</div>`;
+  el.innerHTML = `<div class="bubble">${escapeHtml(text)}</div>`;
+  const badge = modelBadge(model);
+  if (badge) el.appendChild(badge);
+  const time = document.createElement('div');
+  time.className = 'message-time';
+  time.textContent = messageTime(createdAt);
+  el.appendChild(time);
   return el;
 }
 
@@ -291,7 +558,8 @@ function renderMessages() {
       (message.toolCalls || []).forEach(call =>
         toolCardElement(call.id, call.name, call.arguments));
       if (message.content && message.content.trim()) {
-        box.appendChild(assistantBubble(message.content, message.createdAt));
+        box.appendChild(assistantBubble(message.content, message.createdAt,
+          message.usage?.metrics?.model));
       }
     } else if (message.role === 'TOOL') {
       const card = state.toolCards.get(message.toolCallId);
@@ -1460,6 +1728,9 @@ async function sendMessage() {
   $('send-button').disabled = true;
   if ($('rag-toggle')) $('rag-toggle').disabled = true;
   renderDialogueMode();
+  closeModelMenu();
+  renderModelPicker();
+  startModelPolling();
   $('messages').querySelector('.welcome')?.remove();
   $('messages').appendChild(userBubble(content));
   const live = createLiveAssistant();
@@ -1504,12 +1775,16 @@ async function sendMessage() {
     finishActivity(true);
   } finally {
     state.streaming = false;
+    stopModelPolling();
     input.disabled = false;
     $('send-button').disabled = false;
     renderDialogueMode();
     renderRagStatus();
+    renderModelPicker();
     if (dialogueEnabled()) void loadTaskMemory();
     input.focus();
+    // Последний опрос после генерации: RAM и состояние модели.
+    await refreshModelsLive();
     await loadSessions();
   }
 }
@@ -1556,7 +1831,21 @@ function handleEvent(kind, payload, live, hooks) {
     state.stats.tps = payload.tokensPerSecond;
     state.stats.cached = payload.cachedTokens || 0;
     state.stats.cachePercent = payload.cacheHitPercent;
+    // Метрики генерации есть только у провайдера, который их сообщил.
+    if (payload.loadMs != null) {
+      const loadMs = Number(payload.loadMs);
+      if (Number.isFinite(loadMs)) state.stats.loadMs = loadMs;
+    }
+    if (payload.firstTokenMs != null) {
+      const ttft = Number(payload.firstTokenMs);
+      state.stats.ttftMs = ttft > 0 ? ttft : null;
+    }
+    if (payload.numCtx != null) {
+      const numCtx = Number(payload.numCtx);
+      state.stats.numCtx = numCtx > 0 ? numCtx : null;
+    }
     updateSummary();
+    renderMetrics();
     pushFeed({
       kind: 'muted', time: timeNow(),
       text: `модель · ${payload.promptTokens || 0} → ${payload.completionTokens || 0}`,
@@ -1612,6 +1901,9 @@ function handleEvent(kind, payload, live, hooks) {
     const content = payload.content || (evidence && evidence.answer) || '';
     live.text.textContent = content;
     live.time.textContent = messageTime();
+    live.el.querySelectorAll('.message-model').forEach(node => node.remove());
+    const badge = modelBadge(payload.model);
+    if (badge) live.el.insertBefore(badge, live.time);
     finishActivity(false);
     hooks.onFinal(content);
     pushFeed({ kind: 'final', time: timeNow(), text: 'ответ готов', meta: '' });
@@ -1822,6 +2114,32 @@ function bind() {
       sendMessage();
     }
   });
+  $('model-picker').addEventListener('click', (event) => {
+    event.stopPropagation();
+    if ($('model-picker').disabled) return;
+    if ($('model-menu').classList.contains('hidden')) openModelMenu();
+    else closeModelMenu();
+  });
+  $('model-menu').addEventListener('click', (event) => {
+    const option = event.target instanceof Element
+      ? event.target.closest('.model-option') : null;
+    if (!option || option.disabled) return;
+    const model = option.dataset.model;
+    if (!model) return;
+    const activeId = state.models?.active?.id || state.config?.model;
+    if (model === activeId) {
+      closeModelMenu();
+      return;
+    }
+    void switchModel(model);
+  });
+  document.addEventListener('click', (event) => {
+    if (event.target instanceof Element && event.target.closest('.model-picker')) return;
+    closeModelMenu();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeModelMenu();
+  });
   $('activity-toggle').addEventListener('click', () => {
     $('activity').classList.toggle('open');
     const open = $('activity').classList.contains('open');
@@ -1876,6 +2194,7 @@ async function boot() {
   }
   renderConfig();
   updateSummary();
+  await loadModels();
   await loadMcp();
   await loadSchedules();
   await loadPipelines();

@@ -11,7 +11,9 @@ import ru.pyshkov.huginn.core.ChatResult;
 import ru.pyshkov.huginn.core.Mode;
 import ru.pyshkov.huginn.core.ModelCapabilities;
 import ru.pyshkov.huginn.core.ModelDescriptor;
+import ru.pyshkov.huginn.core.ModelMetrics;
 import ru.pyshkov.huginn.core.ModelPort;
+import ru.pyshkov.huginn.core.ProviderOptions;
 import ru.pyshkov.huginn.core.ToolCall;
 import ru.pyshkov.huginn.core.ToolSpec;
 import ru.pyshkov.huginn.core.Usage;
@@ -88,6 +90,7 @@ public final class OllamaModelPort implements ModelPort {
                             JSON.writeValueAsString(body), StandardCharsets.UTF_8))
                     .build();
 
+            long sentAt = System.nanoTime();
             HttpResponse<InputStream> response = http.send(
                     request, HttpResponse.BodyHandlers.ofInputStream());
 
@@ -102,6 +105,15 @@ public final class OllamaModelPort implements ModelPort {
             int promptTokens = 0;
             int completionTokens = 0;
             String doneReason = "";
+            long loadNs = 0;
+            long promptEvalNs = 0;
+            long evalNs = 0;
+            long totalNs = 0;
+            long firstTokenNs = -1;
+            String responseModel = model;
+            int effectiveNumCtx = effectiveNumCtx(command);
+            ProviderOptions options = command.options();
+            String requestedKeepAlive = options == null ? null : options.keepAlive();
 
             try (BufferedReader reader = new BufferedReader(
                     new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
@@ -120,6 +132,9 @@ public final class OllamaModelPort implements ModelPort {
 
                     String delta = message.path("content").asText("");
                     if (!delta.isBlank()) {
+                        if (firstTokenNs < 0) {
+                            firstTokenNs = System.nanoTime();
+                        }
                         content.append(delta);
                         events.accept(new AgentEvent.ModelDelta(delta));
                     }
@@ -128,6 +143,22 @@ public final class OllamaModelPort implements ModelPort {
 
                     promptTokens = root.path("prompt_eval_count").asInt(promptTokens);
                     completionTokens = root.path("eval_count").asInt(completionTokens);
+                    if (root.hasNonNull("load_duration")) {
+                        loadNs = root.path("load_duration").asLong(loadNs);
+                    }
+                    if (root.hasNonNull("prompt_eval_duration")) {
+                        promptEvalNs = root.path("prompt_eval_duration").asLong(promptEvalNs);
+                    }
+                    if (root.hasNonNull("eval_duration")) {
+                        evalNs = root.path("eval_duration").asLong(evalNs);
+                    }
+                    if (root.hasNonNull("total_duration")) {
+                        totalNs = root.path("total_duration").asLong(totalNs);
+                    }
+                    String chunkModel = root.path("model").asText("");
+                    if (!chunkModel.isBlank()) {
+                        responseModel = chunkModel;
+                    }
                     if (root.path("done").asBoolean(false)) {
                         doneReason = root.path("done_reason").asText("");
                         break;
@@ -136,14 +167,30 @@ public final class OllamaModelPort implements ModelPort {
             }
 
             long durationMs = (System.nanoTime() - started) / 1_000_000;
-            Usage usage = new Usage(promptTokens, completionTokens, null, durationMs);
+            long firstTokenMs = firstTokenNs < 0
+                    ? 0
+                    : Math.max(1, (firstTokenNs - sentAt) / 1_000_000);
+            ModelMetrics metrics = new ModelMetrics(
+                    nanosToMillis(loadNs),
+                    nanosToMillis(promptEvalNs),
+                    nanosToMillis(evalNs),
+                    nanosToMillis(totalNs),
+                    firstTokenMs,
+                    promptTokens,
+                    completionTokens,
+                    effectiveNumCtx,
+                    responseModel,
+                    requestedKeepAlive,
+                    0);
+            Usage usage = new Usage(promptTokens, completionTokens, null, durationMs, metrics);
             events.accept(new AgentEvent.UsageUpdated(usage));
 
             return new ChatResult(
                     content.toString(),
                     new ArrayList<>(toolCalls.values()),
                     doneReason,
-                    usage
+                    usage,
+                    metrics
             );
         } catch (IOException e) {
             throw new ModelException("Ollama недоступна: " + e.getMessage(), e);
@@ -196,8 +243,24 @@ public final class OllamaModelPort implements ModelPort {
         ObjectNode options = body.putObject("options");
         options.put("temperature", command.temperature());
         options.put("num_predict", command.maxTokens());
-        options.put("num_ctx", numCtx);
+        options.put("num_ctx", effectiveNumCtx(command));
+        ProviderOptions requested = command.options();
+        if (requested != null && requested.keepAlive() != null
+                && !requested.keepAlive().isBlank()) {
+            body.put("keep_alive", requested.keepAlive());
+        }
         return body;
+    }
+
+    /** Запрос может переопределить num_ctx порта; иначе действует значение по умолчанию. */
+    private int effectiveNumCtx(ChatCommand command) {
+        ProviderOptions requested = command.options();
+        return requested != null && requested.numCtx() != null
+                ? requested.numCtx() : numCtx;
+    }
+
+    private static long nanosToMillis(long nanos) {
+        return nanos <= 0 ? 0 : nanos / 1_000_000;
     }
 
     private static void collectToolCalls(JsonNode calls, Map<String, ToolCall> target) {

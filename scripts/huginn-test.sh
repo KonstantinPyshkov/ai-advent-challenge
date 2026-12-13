@@ -60,6 +60,10 @@ java -cp "$CP" ru.pyshkov.huginn.agent.index.IndexRunnerSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.index.IndexMetricsSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.index.EmbeddingPortSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.index.SqliteIndexStoreSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.model.OllamaModelPortMetricsSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.model.ModelSwitchServiceSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.model.ModelSwitchGuardSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.model.UsageMetricsJsonSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.rag.QdrantVectorIndexSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.rag.QdrantIndexLoaderSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.rag.RagServiceSelfTest

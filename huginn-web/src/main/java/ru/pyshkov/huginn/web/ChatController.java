@@ -20,6 +20,8 @@ import ru.pyshkov.huginn.agent.runtime.MemoryService;
 import ru.pyshkov.huginn.core.AgentEvent;
 import ru.pyshkov.huginn.core.AgentSession;
 import ru.pyshkov.huginn.core.ConversationStore;
+import ru.pyshkov.huginn.core.ModelMetrics;
+import ru.pyshkov.huginn.core.ModelPort;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -48,17 +50,22 @@ public class ChatController {
     private final ConversationStore conversations;
     private final MemoryService memory;
     private final DialogueQuestionRestorer restorer;
+    private final ModelPort model;
+    private final GenerationTracker generations;
     private final ExecutorService executor;
     private final ObjectMapper json;
 
     public ChatController(AgentService service, RagRuntime rag, ConversationStore conversations,
                           MemoryService memory, DialogueQuestionRestorer restorer,
+                          ModelPort model, GenerationTracker generations,
                           ExecutorService executor, ObjectMapper json) {
         this.service = service;
         this.rag = rag;
         this.conversations = conversations;
         this.memory = memory;
         this.restorer = restorer;
+        this.model = model;
+        this.generations = generations;
         this.executor = executor;
         this.json = json;
     }
@@ -72,70 +79,77 @@ public class ChatController {
         String ragMode = request == null ? null : request.ragMode();
         String ragStrategy = request == null ? null : request.ragStrategy();
         boolean ragRequested = request != null && Boolean.TRUE.equals(request.rag());
-        executor.submit(() -> {
-            try {
-                AgentSession session = conversations.find(id).orElse(null);
-                boolean dialogue = session != null
-                        && DIALOGUE_STRATEGY.equals(session.strategy());
-                if (ragRequested || dialogue) {
-                    RagRun run = dialogue
-                            ? dialogueBlock(emitter, session, content, ragMode, ragStrategy)
-                            : ragBlock(emitter, content, ragMode, ragStrategy);
-                    if (run == null) {
-                        // rag_error уже отправлен: без RAG не отвечаем.
-                        emitter.complete();
-                        return;
-                    }
-                    if (run.context().isEmpty() && !run.memoryAnswerRequired()) {
-                        // Поиск не нашёл релевантных фрагментов: детерминированный
-                        // отказ без вызова модели. В режиме диалога наблюдение
-                        // сохраняет извлечённые факты и память до отказа.
-                        if (dialogue) {
-                            service.observe(id, content);
+        generations.begin();
+        try {
+            executor.submit(() -> {
+                try {
+                    AgentSession session = conversations.find(id).orElse(null);
+                    boolean dialogue = session != null
+                            && DIALOGUE_STRATEGY.equals(session.strategy());
+                    if (ragRequested || dialogue) {
+                        RagRun run = dialogue
+                                ? dialogueBlock(emitter, session, content, ragMode, ragStrategy)
+                                : ragBlock(emitter, content, ragMode, ragStrategy);
+                        if (run == null) {
+                            // rag_error уже отправлен: без RAG не отвечаем.
+                            return;
                         }
-                        RagTurnResult fixed = service.sendFixed(id, content,
-                                RagPromptBuilder.THRESHOLD_REFUSAL, "threshold", event -> {
-                                });
-                        emit(emitter, "turn_started", Map.of("sessionId", id));
-                        emit(emitter, "rag_evidence", fixed.answer());
-                        emitFinal(emitter, fixed.turn().content());
+                        if (run.context().isEmpty() && !run.memoryAnswerRequired()) {
+                            // Поиск не нашёл релевантных фрагментов: детерминированный
+                            // отказ без вызова модели. В режиме диалога наблюдение
+                            // сохраняет извлечённые факты и память до отказа.
+                            if (dialogue) {
+                                service.observe(id, content);
+                            }
+                            RagTurnResult fixed = service.sendFixed(id, content,
+                                    RagPromptBuilder.THRESHOLD_REFUSAL, "threshold", event -> {
+                                    });
+                            emit(emitter, "turn_started", Map.of("sessionId", id));
+                            emit(emitter, "rag_evidence", fixed.answer());
+                            emitFinal(emitter, fixed.turn().content());
+                        } else {
+                            // Сырой TurnFinished не должен уйти в SSE: в history и в
+                            // final попадает только очищенный ответ после разбора.
+                            Consumer<AgentEvent> wrapped = event -> {
+                                if (event instanceof AgentEvent.AgentError) {
+                                    errorSent.set(true);
+                                }
+                                if (event instanceof AgentEvent.TurnFinished) {
+                                    return;
+                                }
+                                send(emitter, event);
+                            };
+                            RagTurnResult result = dialogue
+                                    ? service.sendRag(id, content, run.restoredQuestion(),
+                                            run.prompt(), run.context(),
+                                            run.memoryAnswerRequired(), wrapped)
+                                    : service.sendRag(id, content, run.prompt(), run.context(),
+                                            wrapped);
+                            emit(emitter, "rag_evidence", result.answer());
+                            emitFinal(emitter, result.turn().content());
+                        }
                     } else {
-                        // Сырой TurnFinished не должен уйти в SSE: в history и в
-                        // final попадает только очищенный ответ после разбора.
-                        Consumer<AgentEvent> wrapped = event -> {
+                        service.send(id, content, event -> {
                             if (event instanceof AgentEvent.AgentError) {
                                 errorSent.set(true);
                             }
-                            if (event instanceof AgentEvent.TurnFinished) {
-                                return;
-                            }
                             send(emitter, event);
-                        };
-                        RagTurnResult result = dialogue
-                                ? service.sendRag(id, content, run.restoredQuestion(),
-                                        run.prompt(), run.context(),
-                                        run.memoryAnswerRequired(), wrapped)
-                                : service.sendRag(id, content, run.prompt(), run.context(),
-                                        wrapped);
-                        emit(emitter, "rag_evidence", result.answer());
-                        emitFinal(emitter, result.turn().content());
+                        });
                     }
-                } else {
-                    service.send(id, content, event -> {
-                        if (event instanceof AgentEvent.AgentError) {
-                            errorSent.set(true);
-                        }
-                        send(emitter, event);
-                    });
+                } catch (RuntimeException e) {
+                    if (!errorSent.get()) {
+                        send(emitter, new AgentEvent.AgentError(e.getMessage()));
+                    }
+                } finally {
+                    generations.end();
+                    emitter.complete();
                 }
-                emitter.complete();
-            } catch (RuntimeException e) {
-                if (!errorSent.get()) {
-                    send(emitter, new AgentEvent.AgentError(e.getMessage()));
-                }
-                emitter.complete();
-            }
-        });
+            });
+        } catch (RuntimeException e) {
+            // Задача не принята исполнителем: счётчик не должен «залипнуть».
+            generations.end();
+            throw e;
+        }
         return emitter;
     }
 
@@ -502,6 +516,17 @@ public class ChatController {
                     Integer cached = usage.usage().cachedTokens();
                     data.put("cacheHitPercent", prompt == null || prompt == 0 || cached == null
                             ? null : Math.round(1000.0 * cached / prompt) / 10.0);
+                    // Метрики генерации: только когда провайдер их сообщил.
+                    ModelMetrics metrics = usage.usage().metrics();
+                    if (metrics != null) {
+                        data.put("model", metrics.model());
+                        data.put("loadMs", metrics.loadMs());
+                        data.put("firstTokenMs", metrics.firstTokenMs());
+                        data.put("promptEvalMs", metrics.promptEvalMs());
+                        data.put("evalMs", metrics.evalMs());
+                        data.put("numCtx", metrics.numCtx());
+                        data.put("keepAlive", metrics.keepAlive());
+                    }
                 }
                 case AgentEvent.PipelineUpdated updated -> {
                     name = "pipeline";
@@ -538,6 +563,7 @@ public class ChatController {
                 case AgentEvent.TurnFinished finished -> {
                     name = "final";
                     data.put("content", finished.content());
+                    data.put("model", model.descriptor().id());
                 }
                 case AgentEvent.AgentError error -> {
                     name = "agent_error";
