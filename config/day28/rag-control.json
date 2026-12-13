@@ -1,0 +1,12 @@
+{
+  "enabled": true,
+  "questionsPath": "config/day28/rag-eval.json",
+  "trapsPath": "config/day28/rag-traps.json",
+  "resultsLocal": "data/day28/control-local.json",
+  "resultsCloud": "data/day28/control-cloud.json",
+  "topK": 5,
+  "reducedTopK": 2,
+  "maxRetries": 2,
+  "maxOutputTokens": 600,
+  "schemaVersion": "strict-json-v1"
+}

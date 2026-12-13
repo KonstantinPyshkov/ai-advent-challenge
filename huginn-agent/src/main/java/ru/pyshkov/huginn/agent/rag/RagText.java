@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
  * {@code \u00AD} и Markdown-обратные кавычки, заменяет неразрывные пробелы
  * и схлопывает пробелы. Остальная пунктуация не удаляется и не заменяется.</p>
  */
-final class RagText {
+public final class RagText {
 
     private static final Pattern WHITESPACE = Pattern.compile("[\\s\\p{Z}]+");
 
@@ -18,7 +18,7 @@ final class RagText {
     }
 
     /** Нормализует текст; {@code null} превращается в пустую строку. */
-    static String normalize(String text) {
+    public static String normalize(String text) {
         if (text == null || text.isEmpty()) {
             return "";
         }
@@ -34,7 +34,7 @@ final class RagText {
     }
 
     /** Проверяет, что нормализованный {@code needle} входит в нормализованный {@code haystack}. */
-    static boolean contains(String haystack, String needle) {
+    public static boolean contains(String haystack, String needle) {
         String normalizedNeedle = normalize(needle);
         if (normalizedNeedle.isEmpty()) {
             return false;

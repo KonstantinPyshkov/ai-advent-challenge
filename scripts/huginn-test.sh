@@ -89,7 +89,15 @@ java -cp "$CP" ru.pyshkov.huginn.agent.rag.RagCitationParserSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.rag.RagCitationVerifierSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.rag.RagAnswerProcessorSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.rag.AgentServiceRagSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.rag.control.RagControlConfigLoaderSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.rag.control.RagControlQuestionLoaderSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.rag.control.RagControlPromptBuilderSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.rag.control.RagControlSchemaSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.rag.control.RagControlRunnerSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.rag.control.RagControlReportSelfTest
+java -cp "$CP" ru.pyshkov.huginn.agent.model.ProviderJsonModeSelfTest
 java -cp "$CP" ru.pyshkov.huginn.agent.runtime.PreserveFormatSelfTest
+java -cp "$CP" ru.pyshkov.huginn.web.RagControlServiceSelfTest
 java -cp "$CP" ru.pyshkov.huginn.web.StreamCancelSelfTest
 java -cp "$CP" ru.pyshkov.huginn.web.BusyGuardSelfTest
 java -cp "$CP" ru.pyshkov.huginn.web.PhaseEventSelfTest

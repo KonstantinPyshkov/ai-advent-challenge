@@ -424,3 +424,53 @@ Qdrant, Ollama с нужной моделью, SQLite-индекс и файл �
 
 Источники и пометка режима относятся к текущему ответу и не
 восстанавливаются после перезагрузки истории чата.
+
+## Контрольный прогон Дня 28
+
+Отдельный stateless-контур отвечает на 10 вопросов и 5 ловушек по индексу
+`data/day21-index.db` (Qdrant + `bge-m3`). Он не использует чатовые сессии,
+`AgentService` и старые `/api/rag/eval/*`; чат и прежний прогон не меняются.
+
+Конфиги:
+
+- `config/day28/rag.json` — RAG для прогона: индекс Дня 21, вопросы
+  `config/day28/rag-eval.json`, старый отчёт `data/day28/legacy-eval.json`;
+- `config/day28/rag-control.json` — `enabled`, пути вопросов/ловушек и отчётов,
+  `topK=5`, `reducedTopK=2`, `maxRetries=2`, `maxOutputTokens=600`,
+  `schemaVersion=strict-json-v1`;
+- `config/day28/rag-eval.json` — 10 вопросов (5 книжных страниц 1–50 и 5
+  не книжных);
+- `config/day28/rag-traps.json` — 5 ловушек без ответа в индексе.
+
+API (пути отчётов зависят от роли модели: `LOCAL` → local, `API` → cloud):
+
+```bash
+curl -s http://127.0.0.1:8080/api/rag/control/status
+curl -s -X POST http://127.0.0.1:8080/api/rag/control/start
+curl -s -X POST http://127.0.0.1:8080/api/rag/control/ask \
+  -H 'Content-Type: application/json' \
+  -d '{"runId":"...","questionId":"elena-kopeika","phase":"full"}'
+curl -s -X POST http://127.0.0.1:8080/api/rag/control/finish \
+  -H 'Content-Type: application/json' -d '{"runId":"..."}'
+```
+
+Порядок: `full` по всем 10 вопросам, `trap` по всем 5 ловушкам, `reduced`
+только для вопросов, верных на полном top-5. `finish` не пропускает
+недостающие запросы и возвращает 409 со списком. Ответ модели проверяется по
+строгой JSON-схеме, до 2 ретраев; `anchorHit` и `factsInTopK` считаются
+отдельно, `fitsContext` — от `numCtx=8192` и `maxOutputTokens=600`.
+Отчёты: `data/day28/control-local.json` и `data/day28/control-cloud.json`,
+облачный запуск не читает локальный.
+
+Другой конфиг задаётся флагами:
+
+```bash
+java -jar huginn-web/target/huginn-web-1.0.0.jar \
+  --huginn.rag-config=config/day28/rag.json \
+  --huginn.rag-control-config=config/day28/rag-control.json
+```
+
+Ограничения: прогон идёт в одном процессе и хранит один активный run;
+Qdrant должен быть загружен из `data/day21-index.db`; индекс Дня 21 содержит
+только страницы 1–50 книги, поэтому старые книжные вопросы Дня 22 в него не
+входят.

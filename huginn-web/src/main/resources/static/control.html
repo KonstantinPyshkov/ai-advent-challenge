@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Huginn · День 28 · Контрольный прогон</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563eb'/%3E%3Ctext x='32' y='43' font-family='Helvetica,Arial' font-size='30' font-weight='700' fill='white' text-anchor='middle'%3EH%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/control.css?v=day28">
+</head>
+<body data-state="loading">
+<main id="control-main" data-state="loading">
+  <header class="control-header">
+    <div class="control-title-row">
+      <div class="control-title-text">
+        <h1>Huginn · День 28 · Локальный RAG</h1>
+        <p class="control-subtitle">Спецрежим: каждый запрос прогона — отдельной карточкой в ленте.</p>
+      </div>
+      <a class="control-back" href="/">← В чат</a>
+    </div>
+
+    <div class="control-statusbar" data-testid="control-status">
+      <div class="control-status-item">
+        <span class="control-status-label">роль</span>
+        <span class="control-status-value"><span data-testid="control-role"></span><span class="control-sep"> · </span><span data-testid="control-model"></span></span>
+      </div>
+      <div class="control-status-item">
+        <span class="control-status-label">индекс</span>
+        <span class="control-status-value" data-testid="control-index"></span>
+      </div>
+      <div class="control-status-item">
+        <span class="control-status-label">контекст</span>
+        <span class="control-status-value" data-testid="control-context"></span>
+      </div>
+    </div>
+
+    <div class="control-controls">
+      <button id="control-start" data-testid="control-start" type="button" disabled>Запустить контрольный прогон</button>
+      <span id="control-run-note" class="control-run-note"></span>
+    </div>
+
+    <div id="control-progress" class="control-progress" data-testid="control-progress" data-done="0" data-total="0">
+      <div class="control-progress-head">
+        <span id="control-progress-text">Обработано 0 из 0</span>
+      </div>
+      <div class="control-progress-bar" role="progressbar" aria-valuemin="0" aria-valuenow="0" aria-valuemax="0">
+        <div id="control-progress-fill"></div>
+      </div>
+    </div>
+
+    <div id="control-error" class="control-error hidden" data-testid="control-error" role="alert"></div>
+    <div id="control-done" class="control-done hidden" data-testid="control-done" role="status">Прогон завершён. Отчёт: <span id="control-report-path" data-testid="control-report-path">—</span></div>
+  </header>
+
+  <section id="control-feed" class="control-feed" data-testid="control-feed" aria-label="Лента запросов"></section>
+
+  <div class="control-footer-space" aria-hidden="true"></div>
+</main>
+<noscript><p class="control-noscript">Для контрольного прогона нужен JavaScript.</p></noscript>
+<script src="/control.js?v=day28"></script>
+</body>
+</html>

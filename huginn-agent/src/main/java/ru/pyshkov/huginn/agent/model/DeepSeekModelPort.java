@@ -189,6 +189,9 @@ public final class DeepSeekModelPort implements ModelPort {
         body.put("model", model);
         body.put("stream", true);
         body.put("temperature", command.temperature());
+        if (command.options() != null && command.options().json()) {
+            body.putObject("response_format").put("type", "json_object");
+        }
         if ("summary".equals(command.purpose())) {
             body.put("max_tokens", command.maxTokens());
         }

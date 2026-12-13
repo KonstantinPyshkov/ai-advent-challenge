@@ -26,6 +26,12 @@ import ru.pyshkov.huginn.agent.rag.RagSearchComparison;
 import ru.pyshkov.huginn.agent.rag.RagSearchConfig;
 import ru.pyshkov.huginn.agent.rag.RagSearchPipeline;
 import ru.pyshkov.huginn.agent.rag.RagService;
+import ru.pyshkov.huginn.agent.rag.ScoredChunk;
+import ru.pyshkov.huginn.agent.rag.control.RagControlConfig;
+import ru.pyshkov.huginn.agent.rag.control.RagControlConfigLoader;
+import ru.pyshkov.huginn.agent.rag.control.RagControlException;
+import ru.pyshkov.huginn.agent.rag.control.RagControlReportStore;
+import ru.pyshkov.huginn.agent.rag.control.RagControlRetriever;
 import ru.pyshkov.huginn.agent.store.SqliteConversationStore;
 import ru.pyshkov.huginn.agent.store.SqliteInvariantStore;
 import ru.pyshkov.huginn.agent.store.SqliteMemoryStore;
@@ -451,6 +457,51 @@ public class HuginnApplication {
         return new RagRuntime(config, service, evaluations.getIfAvailable(),
                 pipelines.getIfAvailable(), comparisons.getIfAvailable(),
                 stores.getIfAvailable(), index);
+    }
+
+    /** Конфиг контрольного прогона; битый или отсутствующий файл его выключает. */
+    @Bean
+    RagControlConfig ragControlConfig(
+            @Value("${huginn.rag-control-config:config/rag-control.json}") String path) {
+        return new RagControlConfigLoader().load(Path.of(path));
+    }
+
+    /** Адаптер RagService под узкий порт с явным limit. */
+    @Bean
+    RagControlRetriever ragControlRetriever(RagRuntime runtime) {
+        RagService service = runtime.service();
+        return new RagControlRetriever() {
+            @Override
+            public float[] embed(String question) {
+                if (service == null) {
+                    throw new RagControlException("RAG-поиск недоступен");
+                }
+                return service.embed(question);
+            }
+
+            @Override
+            public List<ScoredChunk> search(float[] vector, String collection, int limit) {
+                if (service == null) {
+                    throw new RagControlException("RAG-поиск недоступен");
+                }
+                return service.search(vector, collection, limit);
+            }
+        };
+    }
+
+    /** Атомарная запись отчётов local/cloud. */
+    @Bean
+    RagControlReportStore ragControlReportStore() {
+        return new RagControlReportStore();
+    }
+
+    /** Один активный контрольный прогон; без сетевых вызовов при создании. */
+    @Bean
+    RagControlService ragControlService(
+            RagControlConfig config, ModelPort model, RagRuntime runtime,
+            @Value("${huginn.num-ctx:8192}") int numCtx,
+            RagControlRetriever retriever, RagControlReportStore reportStore) {
+        return new RagControlService(config, model, runtime, numCtx, retriever, reportStore);
     }
 
     /** Основной исполнитель ходов; @Primary, чтобы такт фаз не перетягивал его. */
